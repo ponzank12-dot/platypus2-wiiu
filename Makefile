@@ -28,12 +28,15 @@ CFLAGS   := -g -O2 -Wall -Wno-unused-variable -ffunction-sections $(ARCH) $(MACH
 CXXFLAGS := $(CFLAGS) -std=c++17 -fno-rtti -fno-exceptions
 ASFLAGS  := -g $(ARCH)
 
+PKG_LIBS := $(shell $(DEVKITPRO)/portlibs/wiiu/bin/powerpc-eabi-pkg-config --libs SDL2_mixer SDL2_image sdl2 2>/dev/null)
+ifeq ($(strip $(PKG_LIBS)),)
 LIBS     := -lSDL2_mixer -lSDL2_image -lSDL2 \
             -lvorbisidec -logg -lmpg123 -lopusfile -lopus -lflac -lmodplug \
             -lpng -ljpeg -lwebp -lz \
             -lwut -lm
-
-LIBDIRS  := $(PORTLIBS) $(WUT_ROOT)
+else
+LIBS     := $(PKG_LIBS) -lwut -lm
+endif
 
 #---------------------------------------------------------------------------------
 # Build rules
@@ -50,11 +53,15 @@ CPPFILES    := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.cpp)))
 export OFILES   := $(CPPFILES:.cpp=.o) $(CFILES:.c=.o)
 
 export INCLUDE  := $(foreach dir,$(INCLUDES),-I$(CURDIR)/$(dir)) \
-                   $(foreach dir,$(LIBDIRS),-I$(dir)/include) \
+                   -I$(DEVKITPRO)/portlibs/wiiu/include \
                    -I$(DEVKITPRO)/portlibs/wiiu/include/SDL2 \
+                   -I$(DEVKITPRO)/portlibs/ppc/include \
+                   -I$(WUT_ROOT)/include \
                    -I$(CURDIR)/$(BUILD)
 
-export LIBPATHS := -L$(DEVKITPRO)/portlibs/wiiu/lib -L$(WUT_ROOT)/lib
+export LIBPATHS := -L$(DEVKITPRO)/portlibs/wiiu/lib \
+                   -L$(DEVKITPRO)/portlibs/ppc/lib \
+                   -L$(WUT_ROOT)/lib
 
 .PHONY: $(BUILD) clean all
 
