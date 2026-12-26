@@ -10,7 +10,7 @@ APP_SHORTNAME := Platypus2
 APP_AUTHOR := Homebrew Port
 
 ARCH     := -mcpu=750 -meabi -mhard-float
-INCLUDE  := -I$(CURDIR)/src -I$(DEVKITPRO)/portlibs/wiiu/include -I$(DEVKITPRO)/portlibs/wiiu/include/SDL2 -I$(DEVKITPRO)/portlibs/ppc/include -I$(WUT_ROOT)/include
+LIBS     := $(shell $(DEVKITPRO)/portlibs/wiiu/bin/powerpc-eabi-pkg-config --libs SDL2_mixer SDL2_image sdl2) -lwut -lm
 LIBPATHS := -L$(DEVKITPRO)/portlibs/wiiu/lib -L$(DEVKITPRO)/portlibs/ppc/lib -L$(WUT_ROOT)/lib
 CXXFLAGS := -g -O2 -Wall -Wno-unused-variable -ffunction-sections $(ARCH) $(MACHDEP) -D__WIIU__ -D__WUT__ -std=c++17 -fno-rtti -fno-exceptions $(INCLUDE)
 LDFLAGS  := -specs=$(WUT_ROOT)/share/wut.specs -g $(ARCH) -Wl,--gc-sections -Wl,--defsym=sigaction=0
