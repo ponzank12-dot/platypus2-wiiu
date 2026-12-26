@@ -54,7 +54,7 @@ export INCLUDE  := $(foreach dir,$(INCLUDES),-I$(CURDIR)/$(dir)) \
                    -I$(DEVKITPRO)/portlibs/wiiu/include/SDL2 \
                    -I$(CURDIR)/$(BUILD)
 
-export LIBPATHS := $(foreach dir,$(LIBDIRS),-L$(dir)/lib)
+export LIBPATHS := -L$(DEVKITPRO)/portlibs/wiiu/lib -L$(WUT_ROOT)/lib
 
 .PHONY: $(BUILD) clean all
 
