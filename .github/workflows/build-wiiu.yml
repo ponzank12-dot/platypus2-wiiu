@@ -15,18 +15,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Ensure Wii U SDL2 portlibs are installed
+      - name: Build Platypus2.wuhb
         run: |
-          if [ ! -f "$DEVKITPRO/portlibs/wiiu/include/SDL2/SDL.h" ]; then
-            sed -i 's|^#XferCommand|XferCommand|' /opt/devkitpro/pacman/etc/pacman.conf || true
-            sed -i 's|XferCommand = .*|XferCommand = /usr/bin/wget -U "dkp-pacman" --passive-ftp -c -O %o %u|' /opt/devkitpro/pacman/etc/pacman.conf || true
-            rm -f /opt/devkitpro/pacman/var/lib/pacman/sync/dkp-*
-            dkp-pacman -Sy --noconfirm wiiu-sdl2 wiiu-sdl2_image wiiu-sdl2_mixer
-          fi
-          ls -la "$DEVKITPRO/portlibs/wiiu/include/SDL2/"
-
-      - name: Compile Platypus2.wuhb
-        run: make PORTLIBS="$DEVKITPRO/portlibs/wiiu"
+          sed -i 's/\r$//' Makefile
+          make
 
       - name: Upload Platypus2.wuhb artifact
         uses: actions/upload-artifact@v4
