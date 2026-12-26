@@ -36,7 +36,7 @@ LIBS     := -lSDL2_mixer -lSDL2_image -lSDL2 \
 LIBDIRS  := $(PORTLIBS) $(WUT_ROOT)
 
 #---------------------------------------------------------------------------------
-# No edits usually needed below this line
+# Build rules
 #---------------------------------------------------------------------------------
 ifneq ($(BUILD),$(notdir $(CURDIR)))
 
@@ -70,7 +70,9 @@ clean:
 
 else
 
-DEPENDS := $(OFILES:.o=.d)
+CFLAGS   += $(INCLUDE)
+CXXFLAGS += $(INCLUDE)
+DEPENDS  := $(OFILES:.o=.d)
 
 $(OUTPUT).wuhb: $(OUTPUT).rpx
 	@echo linking ... $(notdir $@)
