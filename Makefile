@@ -1,30 +1,39 @@
-name: Build Platypus 2 Wii U (.wuhb)
+# Platypus 2 -- Wii U Homebrew Port (Pure LF, zero ifeq)
+TOPDIR ?= $(CURDIR)
+DEVKITPRO ?= /opt/devkitpro
+WUT_ROOT ?= $(DEVKITPRO)/wut
+include $(WUT_ROOT)/share/wut_rules
 
-on:
-  push:
-    branches: [ main, master ]
-  workflow_dispatch:
+TARGET   := Platypus2
+APP_NAME := Platypus 2 Wii U
+APP_SHORTNAME := Platypus2
+APP_AUTHOR := Homebrew Port
 
-jobs:
-  build-wiiu:
-    runs-on: ubuntu-latest
-    container:
-      image: devkitpro/devkitppc:latest
+ARCH     := -mcpu=750 -meabi -mhard-float
+INCLUDE  := -I$(CURDIR)/src -I$(DEVKITPRO)/portlibs/wiiu/include -I$(DEVKITPRO)/portlibs/wiiu/include/SDL2 -I$(DEVKITPRO)/portlibs/ppc/include -I$(WUT_ROOT)/include
+LIBPATHS := -L$(DEVKITPRO)/portlibs/wiiu/lib -L$(DEVKITPRO)/portlibs/ppc/lib -L$(WUT_ROOT)/lib
+CXXFLAGS := -g -O2 -Wall -Wno-unused-variable -ffunction-sections $(ARCH) $(MACHDEP) -D__WIIU__ -D__WUT__ -std=c++17 -fno-rtti -fno-exceptions $(INCLUDE)
+LDFLAGS  := -specs=$(WUT_ROOT)/share/wut.specs -g $(ARCH) -Wl,--gc-sections -Wl,--defsym=sigaction=0
+LIBS     := -lSDL2_mixer -lSDL2_image -lSDL2 -lvorbisidec -logg -lmpg123 -lopusfile -lopus -lflac -lmodplug -lpng -ljpeg -lwebp -lz -lwut -lm
 
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+CXX      := $(DEVKITPRO)/devkitPPC/bin/powerpc-eabi-g++
+ELF2RPL  := $(DEVKITPRO)/tools/bin/elf2rpl
+WUHBTOOL := $(DEVKITPRO)/tools/bin/wuhbtool
 
-      - name: Install Wii U SDL2 libraries
-        run: |
-          sed -i '/\[options\]/a XferCommand = /usr/bin/curl -A "pacman" -L -C - -f -o %o %u' /opt/devkitpro/pacman/etc/pacman.conf
-          dkp-pacman -Sy --noconfirm wiiu-sdl2 wiiu-sdl2_image wiiu-sdl2_mixer
+all: $(TARGET).wuhb
 
-      - name: Compile Platypus2.wuhb
-        run: make
+build/main.o: src/main.cpp src/level_loader.hpp src/font5x7.hpp
+	@mkdir -p build
+	$(CXX) $(CXXFLAGS) -c src/main.cpp -o build/main.o
 
-      - name: Upload Platypus2.wuhb artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: Platypus2-WiiU
-          path: Platypus2.wuhb
+$(TARGET).elf: build/main.o
+	$(CXX) $(LDFLAGS) build/main.o $(LIBPATHS) $(LIBS) -o $(TARGET).elf
+
+$(TARGET).rpx: $(TARGET).elf
+	$(ELF2RPL) $(TARGET).elf $(TARGET).rpx
+
+$(TARGET).wuhb: $(TARGET).rpx
+	$(WUHBTOOL) $(TARGET).rpx $(TARGET).wuhb --name="$(APP_NAME)" --short-name="$(APP_SHORTNAME)" --author="$(APP_AUTHOR)"
+
+clean:
+	rm -rf build $(TARGET).elf $(TARGET).rpx $(TARGET).wuhb
