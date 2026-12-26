@@ -11,29 +11,29 @@ include $(DEVKITPRO)/wut/share/wut_rules
 #---------------------------------------------------------------------------------
 # Target & Metadata
 #---------------------------------------------------------------------------------
-TARGET      := Platypus2
-BUILD       := build
-SOURCES     := src
-INCLUDES    := src
-APP_NAME    := Platypus 2 Wii U
-APP_AUTHOR  := Homebrew Port
+TARGET        := Platypus2
+BUILD         := build
+SOURCES       := src
+INCLUDES      := src
+APP_NAME      := Platypus 2 Wii U
+APP_AUTHOR    := Homebrew Port
 APP_SHORTNAME := Platypus2
 
 #---------------------------------------------------------------------------------
 # Flags
 #---------------------------------------------------------------------------------
-ARCH    := -mcpu=750 -meabi -mhard-float
-CFLAGS  := -g -O2 -Wall -Wno-unused-variable -ffunction-sections $(ARCH) $(MACHDEP) \
-           -D__WIIU__ -D__WUT__
+ARCH     := -mcpu=750 -meabi -mhard-float
+CFLAGS   := -g -O2 -Wall -Wno-unused-variable -ffunction-sections $(ARCH) $(MACHDEP) \
+            -D__WIIU__ -D__WUT__
 CXXFLAGS := $(CFLAGS) -std=c++17 -fno-rtti -fno-exceptions
-ASFLAGS := -g $(ARCH)
+ASFLAGS  := -g $(ARCH)
 
-LIBS    := -lSDL2_mixer -lSDL2_image -lSDL2 \
-           -lvorbisidec -logg -lmpg123 -lopusfile -lopus -lflac -lmodplug \
-           -lpng -ljpeg -lwebp -lz \
-           -lwut -lm
+LIBS     := -lSDL2_mixer -lSDL2_image -lSDL2 \
+            -lvorbisidec -logg -lmpg123 -lopusfile -lopus -lflac -lmodplug \
+            -lpng -ljpeg -lwebp -lz \
+            -lwut -lm
 
-LIBDIRS := $(PORTLIBS) $(WUT_ROOT)
+LIBDIRS  := $(PORTLIBS) $(WUT_ROOT)
 
 #---------------------------------------------------------------------------------
 # No edits usually needed below this line
@@ -51,7 +51,7 @@ export OFILES   := $(CPPFILES:.cpp=.o) $(CFILES:.c=.o)
 
 export INCLUDE  := $(foreach dir,$(INCLUDES),-I$(CURDIR)/$(dir)) \
                    $(foreach dir,$(LIBDIRS),-I$(dir)/include) \
-                   -I$(PORTLIBS)/include/SDL2 \
+                   -I$(DEVKITPRO)/portlibs/wiiu/include/SDL2 \
                    -I$(CURDIR)/$(BUILD)
 
 export LIBPATHS := $(foreach dir,$(LIBDIRS),-L$(dir)/lib)
