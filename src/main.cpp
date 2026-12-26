@@ -21,21 +21,50 @@
 static constexpr int SCREEN_W = 1280;
 static constexpr int SCREEN_H = 720;
 
+static std::string g_base_dir = "./";
+
+static bool file_exists(const std::string& p) {
+    FILE* f = std::fopen(p.c_str(), "rb");
+    if (f) {
+        std::fclose(f);
+        return true;
+    }
+    return false;
+}
+
+static std::string detect_base_dir() {
+    const char* candidates[] = {
 #ifdef __WIIU__
-static const char* BASE_DIR = "fs:/vol/external01/wiiu/apps/Platypus2/";
-#else
-static const char* BASE_DIR = "./";
+        "fs:/vol/external01/wiiu/apps/Platypus2/",
+        "fs:/vol/external01/wiiu/apps/Platypus.2/",
+        "fs:/vol/external01/wiiu/apps/platypus2/",
+        "fs:/vol/external01/wiiu/apps/platypus.2/",
+        "sd:/wiiu/apps/Platypus2/",
+        "sd:/wiiu/apps/Platypus.2/",
+        "sd:/wiiu/apps/platypus2/",
+        "fs:/vol/content/",
 #endif
+        "./"
+    };
+    for (const char* dir : candidates) {
+        std::string test = std::string(dir) + "data/gfx/player1.bmp";
+        if (file_exists(test)) {
+            return std::string(dir);
+        }
+    }
+    return std::string(candidates[0]);
+}
 
 static std::string asset_path(const std::string& rel) {
-    return std::string(BASE_DIR) + rel;
+    return g_base_dir + rel;
 }
+
+static int g_loaded_assets = 0;
 
 static SDL_Texture* load_sprite(SDL_Renderer* r, const std::string& rel, bool color_key_bmp = true) {
     std::string full = asset_path(rel);
     SDL_Surface* surf = IMG_Load(full.c_str());
     if (!surf) {
-        std::printf("[WARN] Failed to load %s: %s\n", full.c_str(), IMG_GetError());
         return nullptr;
     }
 
@@ -66,25 +95,16 @@ static SDL_Texture* load_sprite(SDL_Renderer* r, const std::string& rel, bool co
 
     SDL_Texture* tex = SDL_CreateTextureFromSurface(r, surf);
     SDL_FreeSurface(surf);
+    if (tex) g_loaded_assets++;
     return tex;
 }
 
 static Mix_Chunk* load_sfx(const std::string& rel) {
-    std::string full = asset_path(rel);
-    Mix_Chunk* c = Mix_LoadWAV(full.c_str());
-    if (!c) {
-        std::printf("[WARN] Failed to load SFX %s: %s\n", full.c_str(), Mix_GetError());
-    }
-    return c;
+    return Mix_LoadWAV(asset_path(rel).c_str());
 }
 
 static Mix_Music* load_bgm(const std::string& rel) {
-    std::string full = asset_path(rel);
-    Mix_Music* m = Mix_LoadMUS(full.c_str());
-    if (!m) {
-        std::printf("[WARN] Failed to load BGM %s: %s\n", full.c_str(), Mix_GetError());
-    }
-    return m;
+    return Mix_LoadMUS(asset_path(rel).c_str());
 }
 
 struct Bullet {
@@ -96,7 +116,7 @@ struct Bullet {
 struct Enemy {
     float x, y, vx, vy;
     int hp;
-    int kind; // 0 = saucer, 1 = bomber, 2 = gunship
+    int kind;
     float phase;
     float fire_timer;
     bool active;
@@ -104,7 +124,7 @@ struct Enemy {
 
 struct PowerUp {
     float x, y, vx;
-    int kind; // 0 = rapid, 1 = 3-way
+    int kind;
     bool active;
 };
 
@@ -139,7 +159,6 @@ static InputState poll_input(bool& prev_start) {
     bool start_down = false;
 
 #ifdef __WIIU__
-    // Wii U GamePad (VPAD)
     VPADStatus vpad{};
     VPADReadError err{};
     if (VPADRead(VPAD_CHAN_0, &vpad, 1, &err) > 0 && err == VPAD_READ_SUCCESS) {
@@ -164,7 +183,6 @@ static InputState poll_input(bool& prev_start) {
         }
     }
 
-    // Wii U Pro Controller (KPAD channel 0)
     KPADStatus kpad{};
     KPADError kerr{};
     if (KPADReadEx(WPAD_CHAN_0, &kpad, 1, &kerr) > 0 && kerr == KPAD_ERROR_OK &&
@@ -216,13 +234,13 @@ int main(int argc, char* argv[]) {
 
 #ifdef __WIIU__
     WHBProcInit();
-    VPADInit();
     KPADInit();
-    WPADEnableURCC(1); // Enable Wii U Pro Controller
+    WPADEnableURCC(1);
 #endif
 
+    g_base_dir = detect_base_dir();
+
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO) < 0) {
-        std::printf("SDL_Init failed: %s\n", SDL_GetError());
         return 1;
     }
     IMG_Init(IMG_INIT_PNG | IMG_INIT_JPG);
@@ -234,7 +252,6 @@ int main(int argc, char* argv[]) {
     SDL_Renderer* ren = SDL_CreateRenderer(win, -1,
         SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
 
-    // Sprites from real PC Platypus 2 folder
     SDL_Texture* tex_bg_stars = load_sprite(ren, "data/gfx/stars.bmp", false);
     SDL_Texture* tex_bg_dune  = load_sprite(ren, "data/layers/dune1-1.bmp", true);
     SDL_Texture* tex_logo     = load_sprite(ren, "data/interface/logo1.png", false);
@@ -253,7 +270,6 @@ int main(int argc, char* argv[]) {
         load_sprite(ren, "data/enemies/gunship.bmp", true)
     };
 
-    // Music & SFX
     Mix_Music* bgm_title = load_bgm("music/title.ogg");
     Mix_Music* bgm_levels[5] = {
         load_bgm("music/level1.ogg"),
@@ -273,11 +289,9 @@ int main(int argc, char* argv[]) {
         load_sfx("data/sound/explosion3.ogg")
     };
 
-    // Load all 5 PC binary level scripts (byte-swapped for Wii U PowerPC Big-Endian)
     std::vector<LevelEvent> levels[5];
     for (int i = 0; i < 5; ++i) {
         levels[i] = load_level_dat(asset_path("data/levels/level" + std::to_string(i + 1) + ".dat"));
-        std::printf("[INFO] level%d.dat: %zu records\n", i + 1, levels[i].size());
     }
 
     if (bgm_title) {
@@ -285,14 +299,14 @@ int main(int argc, char* argv[]) {
     }
 
     GameState state = GameState::TITLE;
-    int current_level = 0; // 0..4 => Level 1..5
+    int current_level = 0;
     std::size_t script_idx = 0;
     float script_wait_frames = 0.0f;
 
     float px = 140.0f, py = SCREEN_H * 0.5f - 24.0f;
     int lives = 3;
     int score = 0;
-    int weapon_mode = 0; // 0 = normal, 1 = rapid, 2 = 3-way
+    int weapon_mode = 0;
     float weapon_timer = 0.0f;
     float fire_cooldown = 0.0f;
     float bg_scroll = 0.0f;
@@ -361,7 +375,6 @@ int main(int argc, char* argv[]) {
                 reset_game();
             }
         } else if (state == GameState::PLAYING) {
-            // Player movement
             const float speed = 440.0f;
             px += in.move_x * speed * dt;
             py += in.move_y * speed * dt;
@@ -379,7 +392,6 @@ int main(int argc, char* argv[]) {
 
             if (in.fire && fire_cooldown <= 0.0f) {
                 if (weapon_mode == 2) {
-                    // 3-way spread
                     bullets.push_back({px + 78.0f, py + 22.0f, 880.0f,   0.0f, false, true});
                     bullets.push_back({px + 74.0f, py + 16.0f, 840.0f, -190.0f, false, true});
                     bullets.push_back({px + 74.0f, py + 28.0f, 840.0f,  190.0f, false, true});
@@ -391,8 +403,6 @@ int main(int argc, char* argv[]) {
                 if (sfx_bullet) Mix_PlayChannel(-1, sfx_bullet, 0);
             }
 
-            // Execute PC level*.dat script sequentially:
-            // r[0] = delay_frames, r[1] = opcode (1=WAIT, 21=SPAWN_ENEMY, 22=SPAWN_GROUP)
             const auto& script = levels[current_level];
             if (!script.empty()) {
                 script_wait_frames -= dt * 60.0f;
@@ -406,7 +416,6 @@ int main(int argc, char* argv[]) {
                     const LevelEvent& ev = script[script_idx++];
                     int delay = ev.frame_or_time;
                     if (delay > 0 && delay <= 600) {
-                        // Scale down long waits slightly for snappy arcade pacing
                         script_wait_frames += static_cast<float>(delay) * 0.65f;
                     }
                     if (ev.type_id == 21 || ev.type_id == 22) {
@@ -433,7 +442,6 @@ int main(int argc, char* argv[]) {
                 }
             }
 
-            // Fallback wave if script has a long scenery-only gap
             fallback_spawn_timer -= dt;
             if (fallback_spawn_timer <= 0.0f) {
                 int kind = std::rand() % 3;
@@ -448,7 +456,6 @@ int main(int argc, char* argv[]) {
                 fallback_spawn_timer = 1.4f;
             }
 
-            // Update bullets
             for (auto& b : bullets) {
                 if (!b.active) continue;
                 b.x += b.vx * dt;
@@ -470,7 +477,6 @@ int main(int argc, char* argv[]) {
                 }
             }
 
-            // Update enemies + collisions
             for (auto& en : enemies) {
                 if (!en.active) continue;
                 en.phase += dt * 3.0f;
@@ -519,7 +525,6 @@ int main(int argc, char* argv[]) {
                 }
             }
 
-            // Update power-ups
             for (auto& pu : powerups) {
                 if (!pu.active) continue;
                 pu.x += pu.vx * dt;
@@ -535,7 +540,6 @@ int main(int argc, char* argv[]) {
                 }
             }
 
-            // Update explosions
             for (auto& ex : explosions) {
                 if (!ex.active) continue;
                 ex.timer -= dt;
@@ -543,9 +547,6 @@ int main(int argc, char* argv[]) {
             }
         }
 
-        // -------------------------
-        // Render
-        // -------------------------
         SDL_SetRenderDrawColor(ren, 18, 22, 38, 255);
         SDL_RenderClear(ren);
 
@@ -573,9 +574,11 @@ int main(int argc, char* argv[]) {
             if ((SDL_GetTicks() / 500) % 2 == 0) {
                 draw_text_centered(ren, "PRESS A OR + TO START", SCREEN_W, 460, 4, 255, 255, 255);
             }
-            draw_text_centered(ren, "V0.2 HOMEBREW PORT", SCREEN_W, 650, 2, 160, 190, 220);
+            draw_text_centered(ren, "V0.3 ASSETS:" + std::to_string(g_loaded_assets) + "/13", SCREEN_W, 610, 3,
+                               g_loaded_assets > 0 ? 120 : 255,
+                               g_loaded_assets > 0 ? 255 : 120,
+                               120);
         } else {
-            // Animated player ship
             bool visible = (invuln_timer <= 0.0f) || ((static_cast<int>(invuln_timer * 10) % 2) == 0);
             if (visible && state == GameState::PLAYING) {
                 int pframe = static_cast<int>(anim_timer) % 3;
@@ -589,7 +592,6 @@ int main(int argc, char* argv[]) {
                 }
             }
 
-            // Bullets
             for (const auto& b : bullets) {
                 if (!b.active) continue;
                 SDL_Rect br{static_cast<int>(b.x), static_cast<int>(b.y),
@@ -598,14 +600,11 @@ int main(int argc, char* argv[]) {
                 if (bt) {
                     SDL_RenderCopy(ren, bt, nullptr, &br);
                 } else {
-                    SDL_SetRenderDrawColor(ren, b.from_enemy ? 255 : 255,
-                                           b.from_enemy ? 80 : 240,
-                                           b.from_enemy ? 80 : 90, 255);
+                    SDL_SetRenderDrawColor(ren, 255, b.from_enemy ? 80 : 240, b.from_enemy ? 80 : 90, 255);
                     SDL_RenderFillRect(ren, &br);
                 }
             }
 
-            // Power-ups
             for (const auto& pu : powerups) {
                 if (!pu.active) continue;
                 SDL_Rect pr{static_cast<int>(pu.x), static_cast<int>(pu.y), 40, 40};
@@ -617,7 +616,6 @@ int main(int argc, char* argv[]) {
                 }
             }
 
-            // Enemies
             for (const auto& en : enemies) {
                 if (!en.active) continue;
                 SDL_Rect er{static_cast<int>(en.x), static_cast<int>(en.y), 74, 52};
@@ -630,7 +628,6 @@ int main(int argc, char* argv[]) {
                 }
             }
 
-            // Explosions
             for (const auto& ex : explosions) {
                 if (!ex.active) continue;
                 int sz = static_cast<int>(40 + (0.45f - ex.timer) * 140);
@@ -639,7 +636,6 @@ int main(int argc, char* argv[]) {
                 SDL_RenderFillRect(ren, &xr);
             }
 
-            // HUD: hearts, level, score, weapon status
             for (int i = 0; i < lives; ++i) {
                 SDL_Rect hr{28 + i * 44, 24, 34, 34};
                 if (tex_heart) {
