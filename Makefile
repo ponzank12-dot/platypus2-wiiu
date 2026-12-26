@@ -27,6 +27,7 @@ CFLAGS   := -g -O2 -Wall -Wno-unused-variable -ffunction-sections $(ARCH) $(MACH
             -D__WIIU__ -D__WUT__
 CXXFLAGS := $(CFLAGS) -std=c++17 -fno-rtti -fno-exceptions
 ASFLAGS  := -g $(ARCH)
+LDFLAGS   = -specs=$(WUT_ROOT)/share/wut.specs -g $(ARCH) -Wl,--gc-sections -Wl,--defsym=sigaction=0
 
 PKG_LIBS := $(shell $(DEVKITPRO)/portlibs/wiiu/bin/powerpc-eabi-pkg-config --libs SDL2_mixer SDL2_image sdl2 2>/dev/null)
 ifeq ($(strip $(PKG_LIBS)),)
@@ -79,7 +80,6 @@ else
 
 CFLAGS   += $(INCLUDE)
 CXXFLAGS += $(INCLUDE)
-LDFLAGS  += $(LIBPATHS)
 DEPENDS  := $(OFILES:.o=.d)
 
 $(OUTPUT).wuhb: $(OUTPUT).rpx
