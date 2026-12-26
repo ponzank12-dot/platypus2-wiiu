@@ -79,6 +79,7 @@ else
 
 CFLAGS   += $(INCLUDE)
 CXXFLAGS += $(INCLUDE)
+LDFLAGS  += $(LIBPATHS)
 DEPENDS  := $(OFILES:.o=.d)
 
 $(OUTPUT).wuhb: $(OUTPUT).rpx
