@@ -12,6 +12,7 @@
 #include "level_loader.hpp"
 #include "font5x7.hpp"
 #include "lang_th.hpp"
+#include "clay_font.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -325,6 +326,33 @@ static bool rects_overlap(float ax, float ay, float aw, float ah,
     return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
 }
 
+static void draw_filled_circle(SDL_Renderer* r, int cx, int cy, int radius) {
+    for (int dy = -radius; dy <= radius; ++dy) {
+        int dx = static_cast<int>(std::sqrt(static_cast<float>(radius * radius - dy * dy)));
+        SDL_RenderDrawLine(r, cx - dx, cy + dy, cx + dx, cy + dy);
+    }
+}
+
+static void draw_circle_outline(SDL_Renderer* r, int cx, int cy, int radius, int thickness = 2) {
+    for (int t = 0; t < thickness; ++t) {
+        int rad = radius - t;
+        int x = rad, y = 0, err = 0;
+        while (x >= y) {
+            SDL_RenderDrawPoint(r, cx + x, cy + y);
+            SDL_RenderDrawPoint(r, cx + y, cy + x);
+            SDL_RenderDrawPoint(r, cx - y, cy + x);
+            SDL_RenderDrawPoint(r, cx - x, cy + y);
+            SDL_RenderDrawPoint(r, cx - x, cy - y);
+            SDL_RenderDrawPoint(r, cx - y, cy - x);
+            SDL_RenderDrawPoint(r, cx + y, cy - x);
+            SDL_RenderDrawPoint(r, cx + x, cy - y);
+            y += 1;
+            if (err <= 0) err += 2 * y + 1;
+            if (err > 0) { x -= 1; err -= 2 * x + 1; }
+        }
+    }
+}
+
 static void spawn_debris_burst(std::vector<DebrisParticle>& debris, float cx, float cy, int count) {
     for (int i = 0; i < count; ++i) {
         float ang = static_cast<float>(std::rand() % 628) / 100.0f;
@@ -379,6 +407,9 @@ int main(int argc, char* argv[]) {
     SDL_Renderer* ren = SDL_CreateRenderer(win, -1,
         SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
 
+    ClayFont clay_font;
+    clay_font.load(ren, asset_path("data/font/font.png"));
+
     ThaiFont th_font;
     const char* font_candidates[] = { "font_th.ttf", "data/font/font_th.ttf", "data/font/thai.ttf", "thai.ttf" };
     for (const char* fc : font_candidates) {
@@ -399,14 +430,40 @@ int main(int argc, char* argv[]) {
     SDL_Texture* tex_idigicon = load_sprite(ren, "data/interface/logo2.png", false);
     SDL_Texture* tex_heart    = load_sprite(ren, "data/interface/heart.png", false);
     SDL_Texture* tex_crate    = load_sprite(ren, "data/gfx/crate.bmp", true);
+    SDL_Texture* tex_bar      = load_sprite(ren, "data/interface/bar.png", false);
+    SDL_Texture* tex_marker   = load_sprite(ren, "data/interface/marker.png", true);
     SDL_Texture* tex_shiptype[4] = {
-        load_sprite(ren, "data/interface/shiptype1.png", false),
-        load_sprite(ren, "data/interface/shiptype2.png", false),
-        load_sprite(ren, "data/interface/shiptype3.png", false),
-        load_sprite(ren, "data/interface/shiptype4.png", false)
+        load_sprite(ren, "data/interface/shiptype1.png", true),
+        load_sprite(ren, "data/interface/shiptype2.png", true),
+        load_sprite(ren, "data/interface/shiptype3.png", true),
+        load_sprite(ren, "data/interface/shiptype4.png", true)
     };
 
     SDL_Texture* tex_player       = load_sprite(ren, "data/gfx/player1.bmp", true);
+    SDL_Texture* tex_player_white = nullptr;
+    {
+        SDL_Surface* raw = IMG_Load(asset_path("data/gfx/player1.bmp").c_str());
+        if (raw) {
+            SDL_Surface* ws = SDL_ConvertSurfaceFormat(raw, SDL_PIXELFORMAT_RGBA8888, 0);
+            SDL_FreeSurface(raw);
+            if (ws) {
+                Uint32* wpx = static_cast<Uint32*>(ws->pixels);
+                Uint8 kr = 0, kg = 0, kb = 0;
+                SDL_GetRGB(wpx[0], ws->format, &kr, &kg, &kb);
+                int total = ws->w * ws->h;
+                for (int i = 0; i < total; ++i) {
+                    Uint8 rr = 0, gg = 0, bb = 0, aa = 0;
+                    SDL_GetRGBA(wpx[i], ws->format, &rr, &gg, &bb, &aa);
+                    int diff = std::abs(rr - kr) + std::abs(gg - kg) + std::abs(bb - kb);
+                    if (diff <= 18) wpx[i] = SDL_MapRGBA(ws->format, 255, 255, 255, 0);
+                    else wpx[i] = SDL_MapRGBA(ws->format, 255, 255, 255, 255);
+                }
+                tex_player_white = SDL_CreateTextureFromSurface(ren, ws);
+                if (tex_player_white) SDL_SetTextureBlendMode(tex_player_white, SDL_BLENDMODE_BLEND);
+                SDL_FreeSurface(ws);
+            }
+        }
+    }
     SDL_Texture* tex_player2      = load_sprite(ren, "data/gfx/player2.bmp", true);
     SDL_Texture* tex_bullet       = load_sprite(ren, "data/gfx/bulletfront.bmp", true);
     SDL_Texture* tex_enemy_bullet = load_sprite(ren, "data/enemies/bullet.bmp", true);
@@ -449,7 +506,7 @@ int main(int argc, char* argv[]) {
         load_bgm("music/level4.ogg"),
         load_bgm("music/level5.ogg")
     };
-    Mix_Chunk* sfx_move         = load_sfx("data/sound/pop.wav");
+    Mix_Chunk* sfx_move         = load_sfx("data/sound/points.ogg");
     Mix_Chunk* sfx_select       = load_sfx("data/sound/clunk.ogg");
     Mix_Chunk* sfx_bullet       = load_sfx("data/sound/bullet.ogg");
     Mix_Chunk* sfx_enemy_bullet = load_sfx("data/sound/enemybullet.ogg");
@@ -566,6 +623,10 @@ int main(int argc, char* argv[]) {
         level_elapsed = 0.0f;
         load_level_bg(current_level);
         play_music(bgm_levels[current_level]);
+        banner_text = th_font.loaded()
+            ? (std::string(Lang::AREA.th) + " " + std::to_string(current_level + 1))
+            : (std::string(Lang::AREA.en) + " " + std::to_string(current_level + 1));
+        banner_timer = 2.4f;
     };
 
     auto reset_game = [&]() {
@@ -659,6 +720,13 @@ int main(int argc, char* argv[]) {
         if (state == GameState::TITLE) {
             if (in.up_pressed)   { menu_cursor = (menu_cursor + 5) % 6; if (sfx_move) Mix_PlayChannel(-1, sfx_move, 0); }
             if (in.down_pressed) { menu_cursor = (menu_cursor + 1) % 6; if (sfx_move) Mix_PlayChannel(-1, sfx_move, 0); }
+            if (in.left_pressed || in.right_pressed) {
+                int dir = in.right_pressed ? 1 : -1;
+                if (menu_cursor == 1) { coop_mode = !coop_mode; if (sfx_move) Mix_PlayChannel(-1, sfx_move, 0); }
+                else if (menu_cursor == 2) { start_level_pick = (start_level_pick + 5 + dir) % 5; if (sfx_move) Mix_PlayChannel(-1, sfx_move, 0); }
+                else if (menu_cursor == 3) { difficulty = (difficulty + 3 + dir) % 3; if (sfx_move) Mix_PlayChannel(-1, sfx_move, 0); }
+                else if (menu_cursor == 4) { music_on = !music_on; Mix_VolumeMusic(music_on ? MIX_MAX_VOLUME : 0); if (sfx_move) Mix_PlayChannel(-1, sfx_move, 0); }
+            }
             if (in.ok_pressed) {
                 if (sfx_select) Mix_PlayChannel(-1, sfx_select, 0);
                 if (menu_cursor == 0) {
@@ -689,46 +757,6 @@ int main(int argc, char* argv[]) {
                 if (sfx_select) Mix_PlayChannel(-1, sfx_select, 0);
                 state = GameState::SHIP_SELECT;
                 if (bgm_shipselect) play_music(bgm_shipselect);
-            }
-        } else if (state == GameState::LEVEL_SELECT) {
-            SDL_SetRenderDrawColor(ren, 5, 6, 14, 255);
-            SDL_RenderClear(ren);
-            if (tex_levels_bg) {
-                SDL_Rect mr{SCREEN_W / 2 - 466, 0, 932, SCREEN_H};
-                SDL_RenderCopy(ren, tex_levels_bg, nullptr, &mr);
-            }
-            if (th_font.loaded()) {
-                th_font.draw(ren, th_font.big, Lang::LEVEL_SELECT_TITLE.th, 0, 22, {255, 100, 75, 255}, true, SCREEN_W);
-            } else {
-                draw_text_centered(ren, Lang::LEVEL_SELECT_TITLE.en, SCREEN_W, 28, 4, 255, 100, 75);
-            }
-            // Marker coordinates mapped to the real levels1.png planet image (scaled 932x720 centered)
-            const int ox = SCREEN_W / 2 - 466;
-            const int mx[5] = { ox + 232, ox + 216, ox + 550, ox + 730, ox + 468 };
-            const int my[5] = { 268,      526,      620,      388,      146 };
-            for (int i = 0; i < 5; ++i) {
-                bool sel = (i == start_level_pick);
-                int r = sel ? 34 : 26;
-                SDL_SetRenderDrawColor(ren, sel ? 255 : 90, sel ? 240 : 95, sel ? 130 : 105, 255);
-                SDL_Rect node{mx[i] - r, my[i] - r, r * 2, r * 2};
-                SDL_RenderFillRect(ren, &node);
-                SDL_SetRenderDrawColor(ren, 20, 20, 25, 255);
-                SDL_RenderDrawRect(ren, &node);
-                std::string num = std::to_string(i + 1);
-                if (th_font.loaded()) th_font.draw(ren, th_font.med, num, mx[i] - 9, my[i] - 18, sel ? SDL_Color{180,30,30,255} : SDL_Color{255,255,255,255});
-                else draw_text(ren, num, mx[i] - 8, my[i] - 12, 3, sel ? 180 : 255, sel ? 30 : 255, sel ? 30 : 255);
-            }
-            // Draw player ship parked next to selected planet level
-            if (tex_player) {
-                int bob = static_cast<int>(std::sin(anim_timer * 0.5f) * 6.0f);
-                SDL_Rect src{120, 0, 60, 49};
-                SDL_Rect dst{mx[start_level_pick] + 42, my[start_level_pick] - 32 + bob, 92, 75};
-                SDL_RenderCopy(ren, tex_player, &src, &dst);
-            }
-            if (th_font.loaded()) {
-                th_font.draw(ren, th_font.sm, Lang::LEVEL_SELECT_HINT.th, 0, SCREEN_H - 44, {255, 240, 190, 255}, true, SCREEN_W);
-            } else {
-                draw_text_centered(ren, Lang::LEVEL_SELECT_HINT.en, SCREEN_W, SCREEN_H - 36, 2, 255, 240, 190);
             }
         } else if (state == GameState::SHIP_SELECT) {
             if (in.up_pressed)   { selected_ship_type = (selected_ship_type + 3) % 4; if (sfx_move) Mix_PlayChannel(-1, sfx_move, 0); }
@@ -828,7 +856,11 @@ int main(int argc, char* argv[]) {
                     bullets.push_back({px + 96.0f, py + 42.0f, 900.0f, 0.0f, 1, false, true});
                     fire_cooldown = 0.16f;
                 }
-                if (sfx_bullet) Mix_PlayChannel(-1, sfx_bullet, 0);
+                muzzle_flash_timer = 0.06f;
+                if (weapon_mode == 3 && sfx_pulse) Mix_PlayChannel(-1, sfx_pulse, 0);
+                else if (weapon_mode == 2 && sfx_rapid) Mix_PlayChannel(-1, sfx_rapid, 0);
+                else if (weapon_mode == 1 && sfx_3way) Mix_PlayChannel(-1, sfx_3way, 0);
+                else if (sfx_bullet) Mix_PlayChannel(-1, sfx_bullet, 0);
             }
 
             if (!boss.active && score >= next_boss_score) {
@@ -978,8 +1010,8 @@ int main(int argc, char* argv[]) {
                         spawn_debris_burst(debris, px + 40.0f, py + 30.0f, 10);
                         if (sfx_expl[0]) Mix_PlayChannel(-1, sfx_expl[0], 0);
                         lives--;
+                        invuln_timer = 2.0f;
                     }
-                    invuln_timer = 2.0f;
                     if (lives <= 0) {
                         save_high_score();
                         state = GameState::GAME_OVER;
@@ -1041,13 +1073,23 @@ int main(int argc, char* argv[]) {
                 }
 
                 if (en.active && invuln_timer <= 0.0f &&
-                    rects_overlap(px + 12, py + 12, 76, 44, en.x + 8, en.y + 8, ew - 16, eh - 16)) {
+                    (rects_overlap(px + 12, py + 12, 76, 44, en.x + 8, en.y + 8, ew - 16, eh - 16) ||
+                     (coop_mode && rects_overlap(p2x + 12, p2y + 12, 76, 44, en.x + 8, en.y + 8, ew - 16, eh - 16)))) {
                     en.active = false;
-                    add_shake(0.32f, 9.0f);
-                    spawn_debris_burst(debris, px + 40.0f, py + 30.0f, 10);
-                    if (sfx_expl[0]) Mix_PlayChannel(-1, sfx_expl[0], 0);
-                    lives--;
-                    invuln_timer = 2.0f;
+                    if (shield_active) {
+                        shield_active = false;
+                        invuln_timer = 1.2f;
+                        add_shake(0.18f, 6.0f);
+                        if (sfx_move) Mix_PlayChannel(-1, sfx_move, 0);
+                        banner_text = th_font.loaded() ? Lang::SHIELD_BREAK.th : Lang::SHIELD_BREAK.en;
+                        banner_timer = 1.2f;
+                    } else {
+                        add_shake(0.32f, 9.0f);
+                        spawn_debris_burst(debris, px + 40.0f, py + 30.0f, 10);
+                        if (sfx_expl[0]) Mix_PlayChannel(-1, sfx_expl[0], 0);
+                        lives--;
+                        invuln_timer = 2.0f;
+                    }
                     if (lives <= 0) {
                         save_high_score();
                         state = GameState::GAME_OVER;
@@ -1060,25 +1102,26 @@ int main(int argc, char* argv[]) {
                 if (!pu.active) continue;
                 pu.x += pu.vx * dt;
                 if (pu.x < -60.0f) pu.active = false;
-                if (rects_overlap(pu.x, pu.y, 44, 52, px, py, 102, 74)) {
+                if (rects_overlap(pu.x, pu.y, 44, 52, px, py, 102, 74) ||
+                    (coop_mode && rects_overlap(pu.x, pu.y, 44, 52, p2x, p2y, 102, 74))) {
                     pu.active = false;
                     if (pu.kind == 4) {
                         shield_active = true;
                         banner_text = th_font.loaded() ? Lang::SHIELD_ON.th : Lang::SHIELD_ON.en;
-                        banner_timer = 1.6f;
                     } else {
                         weapon_mode = pu.kind;
                         weapon_timer = 12.0f;
+                        if (pu.kind == 1) banner_text = th_font.loaded() ? "ได้ปืน 3 ทาง!" : "3-WAY SPREAD!";
+                        else if (pu.kind == 2) banner_text = th_font.loaded() ? "ได้ปืนรัว!" : "RAPID FIRE!";
+                        else banner_text = th_font.loaded() ? "ได้ปืนพลังสูง!" : "HEAVY PULSE!";
                     }
+                    banner_timer = 1.6f;
                     score += 250;
                     add_popup(pu.x, pu.y - 10.0f, "+250", {120, 255, 160, 255});
                     if (sfx_powerup) Mix_PlayChannel(-1, sfx_powerup, 0);
                     if (pu.kind == 2 && sfx_rapid) Mix_PlayChannel(-1, sfx_rapid, 0);
                     if (pu.kind == 1 && sfx_3way) Mix_PlayChannel(-1, sfx_3way, 0);
-                    if (pu.kind == 1) banner_text = th_font.loaded() ? "ได้ปืน 3 ทาง!" : "3-WAY SPREAD!";
-                    else if (pu.kind == 2) banner_text = th_font.loaded() ? "ได้ปืนรัว!" : "RAPID FIRE!";
-                    else banner_text = th_font.loaded() ? "ได้ปืนพลังสูง!" : "HEAVY PULSE!";
-                    banner_timer = 1.6f;
+                    if (pu.kind == 3 && sfx_pulse) Mix_PlayChannel(-1, sfx_pulse, 0);
                 }
             }
 
@@ -1126,10 +1169,25 @@ int main(int argc, char* argv[]) {
         draw_scrolling_layer(ren, tex_layer_near, bg_scroll * 1.15f, SCREEN_H - 120, 128);
 
         if (on_menu) {
-            SDL_SetRenderDrawColor(ren, 255, 255, 255, 220);
-            for (const auto& s : snow) {
+            SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
+            for (std::size_t i = 0; i < snow.size(); ++i) {
+                const auto& s = snow[i];
+                Uint8 alpha = (i % 3 == 0) ? 160 : 235;
+                SDL_SetRenderDrawColor(ren, 255, 255, 255, alpha);
                 SDL_Rect sf{static_cast<int>(s.x), static_cast<int>(s.y), s.sz, s.sz};
                 SDL_RenderFillRect(ren, &sf);
+            }
+            // Twinkling static stars in night sky matching original PC title/ship-select
+            for (int i = 0; i < 42; ++i) {
+                int sx = (i * 197 + 43) % SCREEN_W;
+                int sy = (i * 113 + 19) % (SCREEN_H - 210);
+                bool blink = ((static_cast<int>(anim_timer * 0.45f) + i) % 5) != 0;
+                if (blink) {
+                    SDL_SetRenderDrawColor(ren, 255, 255, 245, 210);
+                    int stz = (i % 4 == 0) ? 3 : 2;
+                    SDL_Rect st{sx, sy, stz, stz};
+                    SDL_RenderFillRect(ren, &st);
+                }
             }
         }
 
@@ -1163,16 +1221,22 @@ int main(int argc, char* argv[]) {
             };
 
             for (int i = 0; i < 6; ++i) {
-                int y = 278 + i * 52;
+                int y = 282 + i * 54;
                 bool sel = (i == menu_cursor);
                 if (sel) {
-                    SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
-                    SDL_SetRenderDrawColor(ren, 255, 255, 255, 90);
-                    SDL_Rect bar{SCREEN_W / 2 - 240, y - 6, 480, 48};
-                    SDL_RenderFillRect(ren, &bar);
+                    SDL_Rect bar{SCREEN_W / 2 - 360, y - 4, 720, 46};
+                    if (tex_bar) {
+                        SDL_RenderCopy(ren, tex_bar, nullptr, &bar);
+                    } else {
+                        SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
+                        SDL_SetRenderDrawColor(ren, 210, 215, 225, 95);
+                        SDL_RenderFillRect(ren, &bar);
+                    }
                 }
-                SDL_Color col = sel ? SDL_Color{255, 255, 255, 255} : SDL_Color{255, 195, 55, 255};
-                if (th_font.loaded()) {
+                SDL_Color col = sel ? SDL_Color{255, 255, 255, 255} : SDL_Color{255, 175, 45, 255};
+                if (clay_font.loaded()) {
+                    clay_font.draw(ren, items_en[i], 0, y, 1.65f, col.r, col.g, col.b, true, SCREEN_W);
+                } else if (th_font.loaded()) {
                     th_font.draw(ren, th_font.med, items_th[i], 0, y, col, true, SCREEN_W);
                 } else {
                     draw_text_centered(ren, items_en[i], SCREEN_W, y + 6, 3, col.r, col.g, col.b);
@@ -1194,18 +1258,137 @@ int main(int argc, char* argv[]) {
                 SDL_Rect ir{SCREEN_W - 180, SCREEN_H - 96, 140, 58};
                 SDL_RenderCopy(ren, tex_idigicon, nullptr, &ir);
             }
+        } else if (state == GameState::LEVEL_SELECT) {
+            SDL_SetRenderDrawColor(ren, 5, 6, 14, 255);
+            SDL_RenderClear(ren);
+            int map_w = 960, map_h = SCREEN_H;
+            if (tex_levels_bg) {
+                int tw = 0, th = 0;
+                SDL_QueryTexture(tex_levels_bg, nullptr, nullptr, &tw, &th);
+                if (tw > 0 && th > 0) {
+                    map_w = static_cast<int>(static_cast<float>(tw) * (static_cast<float>(SCREEN_H) / static_cast<float>(th)));
+                }
+                SDL_Rect mr{(SCREEN_W - map_w) / 2, 0, map_w, map_h};
+                SDL_RenderCopy(ren, tex_levels_bg, nullptr, &mr);
+            }
+            if (clay_font.loaded()) {
+                clay_font.draw(ren, "Select Starting Level", 0, 20, 1.95f, 255, 85, 60, true, SCREEN_W);
+            } else if (th_font.loaded()) {
+                th_font.draw(ren, th_font.big, Lang::LEVEL_SELECT_TITLE.th, 0, 20, {255, 95, 70, 255}, true, SCREEN_W);
+            } else {
+                draw_text_centered(ren, Lang::LEVEL_SELECT_TITLE.en, SCREEN_W, 28, 4, 255, 95, 70);
+            }
+            // Normalized node coordinates mapped to the real levels1.png planet image
+            const int ox = (SCREEN_W - map_w) / 2;
+            const float nx[5] = { 0.249f, 0.232f, 0.590f, 0.783f, 0.502f };
+            const float ny[5] = { 0.372f, 0.730f, 0.861f, 0.539f, 0.203f };
+            int mx[5], my[5];
+            for (int i = 0; i < 5; ++i) {
+                mx[i] = ox + static_cast<int>(nx[i] * map_w);
+                my[i] = static_cast<int>(ny[i] * map_h);
+            }
+            for (int i = 0; i < 5; ++i) {
+                bool sel = (i == start_level_pick);
+                int msz = sel ? 78 : 66;
+                if (tex_marker) {
+                    SDL_Rect msrc{0, sel ? 48 : 144, 48, 48};
+                    SDL_Rect mdst{mx[i] - msz / 2, my[i] - msz / 2, msz, msz};
+                    SDL_RenderCopy(ren, tex_marker, &msrc, &mdst);
+                } else {
+                    int rad = sel ? 34 : 26;
+                    SDL_SetRenderDrawColor(ren, 18, 18, 22, 255);
+                    draw_filled_circle(ren, mx[i], my[i], rad + 4);
+                    SDL_SetRenderDrawColor(ren, sel ? 255 : 130, sel ? 235 : 135, sel ? 40 : 145, 255);
+                    draw_filled_circle(ren, mx[i], my[i], rad);
+                }
+                std::string num = std::to_string(i + 1);
+                if (clay_font.loaded()) {
+                    clay_font.draw(ren, num, mx[i] - 13, my[i] - 19, 1.75f, sel ? 190 : 30, sel ? 25 : 30, sel ? 25 : 35);
+                } else if (th_font.loaded()) {
+                    th_font.draw(ren, th_font.med, num, mx[i] - 9, my[i] - 18, sel ? SDL_Color{180, 25, 25, 255} : SDL_Color{255, 255, 255, 255});
+                } else {
+                    draw_text(ren, num, mx[i] - 8, my[i] - 11, 3, sel ? 180 : 255, sel ? 25 : 255, sel ? 25 : 255);
+                }
+            }
+            if (tex_player) {
+                int bob = static_cast<int>(std::sin(anim_timer * 0.5f) * 6.0f);
+                SDL_Rect src{120, 0, 60, 49};
+                SDL_Rect dst{mx[start_level_pick] + 44, my[start_level_pick] - 34 + bob, 92, 75};
+                SDL_RenderCopy(ren, tex_player, &src, &dst);
+            }
+            if (th_font.loaded()) {
+                th_font.draw(ren, th_font.sm, Lang::LEVEL_SELECT_HINT.th, 0, SCREEN_H - 44, {255, 240, 190, 255}, true, SCREEN_W);
+            } else {
+                draw_text_centered(ren, Lang::LEVEL_SELECT_HINT.en, SCREEN_W, SCREEN_H - 36, 2, 255, 240, 190);
+            }
         } else if (state == GameState::SHIP_SELECT) {
             if (th_font.loaded()) {
-                th_font.draw(ren, th_font.big, Lang::SHIP_TITLE.th, 0, 52, {255, 105, 80, 255}, true, SCREEN_W);
+                th_font.draw(ren, th_font.big, Lang::SHIP_TITLE.th, 0, 42, {255, 95, 75, 255}, true, SCREEN_W);
             } else {
-                draw_text_centered(ren, Lang::SHIP_TITLE.en, SCREEN_W, 60, 5, 255, 105, 80);
+                draw_text_centered(ren, Lang::SHIP_TITLE.en, SCREEN_W, 50, 5, 255, 95, 75);
             }
 
-            // Ship preview
-            if (tex_player) {
-                SDL_Rect src{120, 0, 60, 49};
-                SDL_Rect dst{SCREEN_W / 2 - 110, 148, 120, 98};
-                // Animated engine exhaust glow
+            // A / W / P badges above the real 640x150 magenta-keyed shiptypeN.png banner
+            const int star_x[3] = { SCREEN_W / 2 - 340, SCREEN_W / 2 + 20, SCREEN_W / 2 + 390 };
+            const char* badges[3] = { "A", "W", "P" };
+            const SDL_Color bcols[3] = { {110, 145, 255, 255}, {255, 210, 60, 255}, {95, 225, 95, 255} };
+            for (int k = 0; k < 3; ++k) {
+                int bx = star_x[k];
+                int by = 148;
+                SDL_SetRenderDrawColor(ren, 20, 20, 30, 210);
+                draw_filled_circle(ren, bx, by, 26);
+                SDL_SetRenderDrawColor(ren, bcols[k].r, bcols[k].g, bcols[k].b, 255);
+                draw_filled_circle(ren, bx, by, 22);
+                if (clay_font.loaded()) clay_font.draw(ren, badges[k], bx - 12, by - 17, 1.5f, 30, 35, 50);
+                else draw_text(ren, badges[k], bx - 7, by - 10, 3, 25, 30, 45);
+            }
+
+            // Render the REAL full-width 640x150 Platypus 2 PC shiptype banner!
+            if (tex_shiptype[selected_ship_type]) {
+                SDL_Rect st{SCREEN_W / 2 - 580, 152, 1160, 272};
+                SDL_RenderCopy(ren, tex_shiptype[selected_ship_type], nullptr, &st);
+            }
+
+            if (clay_font.loaded()) {
+                clay_font.draw(ren, "F-27 \"Platypus\"", 0, 390, 1.7f, 255, 85, 65, true, SCREEN_W);
+            } else if (th_font.loaded()) {
+                th_font.draw(ren, th_font.med, Lang::SHIP_MODEL.th, 0, 386, {255, 100, 75, 255}, true, SCREEN_W);
+            } else {
+                draw_text_centered(ren, Lang::SHIP_MODEL.en, SCREEN_W, 390, 3, 255, 100, 75);
+            }
+
+            for (int i = 0; i < 4; ++i) {
+                int y = 442 + i * 52;
+                bool sel = (i == selected_ship_type);
+                if (sel) {
+                    SDL_Rect bar{SCREEN_W / 2 - 360, y - 4, 720, 44};
+                    if (tex_bar) {
+                        SDL_RenderCopy(ren, tex_bar, nullptr, &bar);
+                    } else {
+                        SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
+                        SDL_SetRenderDrawColor(ren, 210, 215, 225, 95);
+                        SDL_RenderFillRect(ren, &bar);
+                    }
+                }
+                SDL_Color col = sel ? SDL_Color{255, 255, 255, 255} : SDL_Color{255, 175, 45, 255};
+                std::string lbl_en = "TYPE-" + std::to_string(i + 1);
+                if (clay_font.loaded()) {
+                    clay_font.draw(ren, lbl_en, 0, y, 1.65f, col.r, col.g, col.b, true, SCREEN_W);
+                } else if (th_font.loaded()) {
+                    th_font.draw(ren, th_font.med, Lang::SHIP_TYPE[i].th, 0, y, col, true, SCREEN_W);
+                } else {
+                    draw_text_centered(ren, Lang::SHIP_TYPE[i].en, SCREEN_W, y + 6, 3, col.r, col.g, col.b);
+                }
+            }
+
+            if (th_font.loaded()) {
+                th_font.draw(ren, th_font.sm, Lang::SHIP_HINT.th, 0, SCREEN_H - 46, {255, 240, 190, 255}, true, SCREEN_W);
+            } else {
+                draw_text_centered(ren, Lang::SHIP_HINT.en, SCREEN_W, SCREEN_H - 38, 2, 255, 240, 190);
+            }
+        } else {
+            bool flash_white = (invuln_timer > 0.0f) && ((static_cast<int>(invuln_timer * 14) % 2) == 0);
+            if (state == GameState::PLAYING && tex_player) {
                 int fl = 14 + (static_cast<int>(anim_timer * 6.0f) % 14);
                 SDL_SetRenderDrawColor(ren, 255, 210, 80, 220);
                 SDL_Rect ex1{static_cast<int>(px) - fl, static_cast<int>(py) + 36, fl, 14};
@@ -1214,12 +1397,16 @@ int main(int argc, char* argv[]) {
                 SDL_Rect ex2{static_cast<int>(px) - fl - 8, static_cast<int>(py) + 39, 10, 8};
                 SDL_RenderFillRect(ren, &ex2);
 
-                SDL_RenderCopy(ren, tex_player, &src, &dst);
+                SDL_Rect src{player_tilt * 60, 0, 60, 49};
+                SDL_Rect dst{static_cast<int>(px), static_cast<int>(py), 102, 83};
+                SDL_Texture* ptex = (flash_white && tex_player_white) ? tex_player_white : tex_player;
+                SDL_RenderCopy(ren, ptex, &src, &dst);
 
                 if (shield_active && tex_bubble) {
-                    SDL_Rect bsrc{0, 0, 64, 64};
+                    int bframe = static_cast<int>(anim_timer * 1.2f) % 8;
+                    SDL_Rect bsrc{bframe * 64, 0, 64, 64};
                     SDL_Rect bdst{static_cast<int>(px) - 10, static_cast<int>(py) - 14, 122, 112};
-                    SDL_SetTextureAlphaMod(tex_bubble, 195);
+                    SDL_SetTextureAlphaMod(tex_bubble, 205);
                     SDL_RenderCopy(ren, tex_bubble, &bsrc, &bdst);
                 }
                 if (muzzle_flash_timer > 0.0f) {
@@ -1229,47 +1416,11 @@ int main(int argc, char* argv[]) {
                 }
             }
             if (coop_mode && state == GameState::PLAYING && tex_player2) {
-                SDL_Rect src2{p2_tilt * 60, 0, 60, 49};
-                SDL_Rect dst2{static_cast<int>(p2x), static_cast<int>(p2y), 102, 83};
-                SDL_RenderCopy(ren, tex_player2, &src2, &dst2);
-                draw_text(ren, "P1", static_cast<int>(px) + 34, static_cast<int>(py) - 20, 2, 255, 220, 80);
-                draw_text(ren, "P2", static_cast<int>(p2x) + 34, static_cast<int>(p2y) - 20, 2, 255, 130, 170);
-            }
-            if (tex_shiptype[selected_ship_type]) {
-                SDL_Rect st{SCREEN_W / 2 + 24, 152, 92, 92};
-                SDL_RenderCopy(ren, tex_shiptype[selected_ship_type], nullptr, &st);
-            }
+                int fl2 = 12 + (static_cast<int>(anim_timer * 6.0f + 5.0f) % 12);
+                SDL_SetRenderDrawColor(ren, 255, 195, 90, 210);
+                SDL_Rect ex2a{static_cast<int>(p2x) - fl2, static_cast<int>(p2y) + 36, fl2, 12};
+                SDL_RenderFillRect(ren, &ex2a);
 
-            for (int i = 0; i < 4; ++i) {
-                int y = 290 + i * 66;
-                bool sel = (i == selected_ship_type);
-                if (sel) {
-                    SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
-                    SDL_SetRenderDrawColor(ren, 255, 255, 255, 90);
-                    SDL_Rect bar{SCREEN_W / 2 - 280, y - 6, 560, 48};
-                    SDL_RenderFillRect(ren, &bar);
-                }
-                SDL_Color col = sel ? SDL_Color{255, 255, 255, 255} : SDL_Color{255, 195, 55, 255};
-                if (th_font.loaded()) {
-                    th_font.draw(ren, th_font.med, Lang::SHIP_TYPE[i].th, 0, y, col, true, SCREEN_W);
-                } else {
-                    draw_text_centered(ren, Lang::SHIP_TYPE[i].en, SCREEN_W, y + 6, 3, col.r, col.g, col.b);
-                }
-            }
-
-            if (th_font.loaded()) {
-                th_font.draw(ren, th_font.sm, Lang::SHIP_HINT.th, 0, SCREEN_H - 64, {255, 240, 190, 255}, true, SCREEN_W);
-            } else {
-                draw_text_centered(ren, Lang::SHIP_HINT.en, SCREEN_W, SCREEN_H - 56, 2, 255, 240, 190);
-            }
-        } else {
-            bool visible = (invuln_timer <= 0.0f) || ((static_cast<int>(invuln_timer * 10) % 2) == 0);
-            if (visible && state == GameState::PLAYING && tex_player) {
-                SDL_Rect src{player_tilt * 60, 0, 60, 49};
-                SDL_Rect dst{static_cast<int>(px), static_cast<int>(py), 102, 83};
-                SDL_RenderCopy(ren, tex_player, &src, &dst);
-            }
-            if (coop_mode && state == GameState::PLAYING && tex_player2) {
                 SDL_Rect src2{p2_tilt * 60, 0, 60, 49};
                 SDL_Rect dst2{static_cast<int>(p2x), static_cast<int>(p2y), 102, 83};
                 SDL_RenderCopy(ren, tex_player2, &src2, &dst2);
@@ -1285,11 +1436,16 @@ int main(int argc, char* argv[]) {
                     SDL_Rect dst{static_cast<int>(b.x), static_cast<int>(b.y), 24, 19};
                     if (tex_enemy_bullet) SDL_RenderCopy(ren, tex_enemy_bullet, &src, &dst);
                 } else {
-                    SDL_Rect src{0, 0, 37, 16};
+                    int frame_y = 16; // straight blue
+                    if (b.vy < -30.0f) frame_y = 48;      // gold angled up (spread)
+                    else if (b.vy > 30.0f) frame_y = 80;  // gold angled down (spread)
+                    else if (weapon_mode == 1) frame_y = 64; // gold straight
+                    SDL_Rect src{0, frame_y, 37, 16};
                     int bw = (b.dmg >= 3) ? 72 : 52;
                     int bh = (b.dmg >= 3) ? 30 : 22;
                     SDL_Rect dst{static_cast<int>(b.x), static_cast<int>(b.y), bw, bh};
-                    if (b.dmg >= 3 && tex_laser) { SDL_Rect lsrc{0, 0, 64, 32}; SDL_RenderCopy(ren, tex_laser, &lsrc, &dst); } else if (tex_bullet) SDL_RenderCopy(ren, tex_bullet, &src, &dst);
+                    if (b.dmg >= 3 && tex_laser) { SDL_Rect lsrc{0, 0, 64, 32}; SDL_RenderCopy(ren, tex_laser, &lsrc, &dst); }
+                    else if (tex_bullet) SDL_RenderCopy(ren, tex_bullet, &src, &dst);
                 }
             }
 
@@ -1401,7 +1557,24 @@ int main(int argc, char* argv[]) {
                 else draw_text(ren, fp.text, static_cast<int>(fp.x), static_cast<int>(fp.y), 2, fp.color.r, fp.color.g, fp.color.b);
             }
 
-            if (th_font.loaded()) {
+            if (clay_font.loaded()) {
+                clay_font.draw(ren, format_score_padded(score), 36, 16, 1.85f, 255, 190, 45);
+                clay_font.draw(ren, format_timer(level_elapsed), 0, 18, 1.45f, 255, 255, 255, true, SCREEN_W);
+                clay_font.draw(ren, "AREA " + std::to_string(current_level + 1), SCREEN_W - 210, 18, 1.45f, 255, 220, 90);
+                if (combo_count >= 3) {
+                    int mult = std::min(4, 1 + (combo_count / 3));
+                    clay_font.draw(ren, "x" + std::to_string(mult), SCREEN_W - 110, 56, 1.35f, 255, 195, 65);
+                }
+                if (weapon_timer > 0.0f) {
+                    int pw = static_cast<int>((weapon_timer / 12.0f) * 140.0f);
+                    SDL_SetRenderDrawColor(ren, 20, 20, 30, 180);
+                    SDL_Rect pbg{360, 56, 140, 8};
+                    SDL_RenderFillRect(ren, &pbg);
+                    SDL_SetRenderDrawColor(ren, 120, 240, 255, 255);
+                    SDL_Rect pfg{360, 56, pw, 8};
+                    SDL_RenderFillRect(ren, &pfg);
+                }
+            } else if (th_font.loaded()) {
                 th_font.draw(ren, th_font.med, std::string(Lang::SCORE.th) + " " + format_score_padded(score),
                              36, 18, {255, 210, 60, 255});
                 th_font.draw(ren, th_font.med, format_timer(level_elapsed), 0, 18, {255, 255, 255, 255}, true, SCREEN_W);
@@ -1444,8 +1617,18 @@ int main(int argc, char* argv[]) {
             }
 
             for (int i = 0; i < lives; ++i) {
-                SDL_Rect hr{36 + i * 48, SCREEN_H - 64, 38, 38};
+                SDL_Rect hr{36 + i * 44, SCREEN_H - 102, 34, 34};
                 if (tex_heart) SDL_RenderCopy(ren, tex_heart, nullptr, &hr);
+            }
+            if (tex_player) {
+                SDL_Rect sicon_src{120, 0, 60, 49};
+                SDL_Rect sicon_dst{36, SCREEN_H - 60, 56, 46};
+                SDL_RenderCopy(ren, tex_player, &sicon_src, &sicon_dst);
+            }
+            draw_text(ren, "x" + std::to_string(lives) + "  T" + std::to_string(weapon_mode + 1), 102, SCREEN_H - 46, 3, 255, 220, 80);
+            if (!coop_mode && state == GameState::PLAYING) {
+                if (th_font.loaded()) th_font.draw(ren, th_font.sm, Lang::PRESS_FIRE_JOIN.th, 0, SCREEN_H - 44, {255, 115, 95, 230}, true, SCREEN_W);
+                else draw_text_centered(ren, Lang::PRESS_FIRE_JOIN.en, SCREEN_W, SCREEN_H - 36, 2, 255, 115, 95);
             }
 
             if (state == GameState::PAUSED) {
@@ -1524,6 +1707,7 @@ int main(int argc, char* argv[]) {
         SDL_RenderPresent(ren);
     }
 
+    clay_font.close();
     th_font.close();
     if (bgm_title) Mix_FreeMusic(bgm_title);
     if (bgm_levelselect) Mix_FreeMusic(bgm_levelselect);
@@ -1551,7 +1735,10 @@ int main(int argc, char* argv[]) {
     if (tex_heart)      SDL_DestroyTexture(tex_heart);
     if (tex_crate)      SDL_DestroyTexture(tex_crate);
     for (int i = 0; i < 4; ++i) if (tex_shiptype[i]) SDL_DestroyTexture(tex_shiptype[i]);
-    if (tex_player)     SDL_DestroyTexture(tex_player);
+    if (tex_player)       SDL_DestroyTexture(tex_player);
+    if (tex_player_white) SDL_DestroyTexture(tex_player_white);
+    if (tex_bar)          SDL_DestroyTexture(tex_bar);
+    if (tex_marker)       SDL_DestroyTexture(tex_marker);
     if (tex_player2)    SDL_DestroyTexture(tex_player2);
     if (tex_bullet)       SDL_DestroyTexture(tex_bullet);
     if (tex_enemy_bullet) SDL_DestroyTexture(tex_enemy_bullet);

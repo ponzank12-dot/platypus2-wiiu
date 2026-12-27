@@ -3,6 +3,7 @@
 #include <SDL.h>
 #include <SDL_ttf.h>
 #include <string>
+#include <unordered_map>
 
 struct UiText {
     const char* th;
@@ -22,19 +23,23 @@ namespace Lang {
     inline constexpr UiText OFF             = { "ปิด", "OFF" };
     inline constexpr UiText MENU_EXIT       = { "ออกเกม", "EXIT" };
 
-    // Ship select
+    // Level select
     inline constexpr UiText LEVEL_SELECT_TITLE = { "เลือกด่านเริ่มต้น", "SELECT STARTING LEVEL" };
     inline constexpr UiText LEVEL_SELECT_HINT  = { "ซ้าย/ขวา/ขึ้น/ลง: เลือกด่าน   A: ถัดไป   B: กลับ", "ARROWS: SELECT LEVEL  A: NEXT  B: BACK" };
-    inline constexpr UiText SHIP_TITLE      = { "เลือกแบบอาวุธยาน", "SELECT SHIP CONFIG" };
+
+    // Ship select
+    inline constexpr UiText SHIP_TITLE      = { "เลือกแบบอาวุธยาน", "SELECT SHIP CONFIGURATION" };
+    inline constexpr UiText SHIP_MODEL      = { "F-27 \"Platypus\"", "F-27 \"Platypus\"" };
     inline constexpr UiText SHIP_TYPE[4]    = {
-        { "แบบที่ 1: กระสุนคู่",       "TYPE-1: TWIN SHOT" },
-        { "แบบที่ 2: กระสุน 3 ทาง",    "TYPE-2: 3-WAY SPREAD" },
-        { "แบบที่ 3: ยิงรัว",          "TYPE-3: RAPID FIRE" },
-        { "แบบที่ 4: กระสุนพลังสูง",   "TYPE-4: HEAVY PULSE" }
+        { "TYPE-1: กระสุนคู่",       "TYPE-1" },
+        { "TYPE-2: กระสุน 3 ทาง",    "TYPE-2" },
+        { "TYPE-3: ยิงรัว",          "TYPE-3" },
+        { "TYPE-4: กระสุนพลังสูง",   "TYPE-4" }
     };
     inline constexpr UiText SHIP_HINT       = { "ขึ้น/ลง: เลือก   A: เข้าเล่น   B: กลับ", "UP/DOWN: SELECT  A: PLAY  B: BACK" };
 
     // HUD / Gameplay
+    inline constexpr UiText AREA            = { "ด่าน", "AREA" };
     inline constexpr UiText LEVEL           = { "ด่าน", "LV" };
     inline constexpr UiText SCORE           = { "คะแนน", "SCORE" };
     inline constexpr UiText RAPID           = { "ปืนรัว", "RAPID" };
@@ -57,9 +62,8 @@ namespace Lang {
     inline constexpr UiText SHIELD_ON       = { "ได้เกราะฟองสบู่!", "SHIELD ACTIVE!" };
     inline constexpr UiText SHIELD_BREAK    = { "เกราะแตก!", "SHIELD BREAK!" };
     inline constexpr UiText BOSS_PROGRESS   = { "ระยะถึงบอส", "TO BOSS" };
+    inline constexpr UiText PRESS_FIRE_JOIN = { "ต่อจอย Pro เพื่อร่วมเล่น", "Press FIRE to Join" };
 }
-
-#include <unordered_map>
 
 struct CachedText {
     SDL_Texture* fg = nullptr;
@@ -107,7 +111,7 @@ struct ThaiFont {
         if (it == cache.end()) {
             if (cache.size() > 64) clear_cache();
             CachedText ct;
-            SDL_Color shadow{12, 16, 28, 230};
+            SDL_Color shadow{12, 16, 28, 235};
             SDL_Surface* sh_s = TTF_RenderUTF8_Blended(f, utf8.c_str(), shadow);
             SDL_Surface* fg_s = TTF_RenderUTF8_Blended(f, utf8.c_str(), col);
             if (!fg_s) {

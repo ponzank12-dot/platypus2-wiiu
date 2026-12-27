@@ -21,7 +21,7 @@ WUHBTOOL := $(DEVKITPRO)/tools/bin/wuhbtool
 
 all: $(TARGET).wuhb
 
-build/main.o: src/main.cpp src/level_loader.hpp src/font5x7.hpp src/lang_th.hpp
+build/main.o: src/main.cpp src/level_loader.hpp src/font5x7.hpp src/lang_th.hpp src/clay_font.hpp
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) -c src/main.cpp -o build/main.o
 
