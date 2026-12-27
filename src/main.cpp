@@ -491,6 +491,11 @@ int main(int argc, char* argv[]) {
     SDL_Texture* tex_balloon = load_sprite(ren, "data/gfx/balloons.bmp", true);
     SDL_Texture* tex_boat    = load_sprite(ren, "data/scenery/boat1.bmp", true);
     SDL_Texture* tex_cloud   = load_sprite(ren, "data/scenery/cloud1.bmp", true);
+    SDL_Texture* tex_planet[3] = {
+        load_sprite(ren, "data/planets/planet2.bmp", true),
+        load_sprite(ren, "data/planets/planet3.bmp", true),
+        load_sprite(ren, "data/planets/planet5.bmp", true)
+    };
     SDL_Texture* tex_erupt[5] = {
         load_sprite(ren, "data/scenery/eruption1.bmp", true),
         load_sprite(ren, "data/scenery/eruption2.bmp", true),
@@ -606,6 +611,12 @@ int main(int argc, char* argv[]) {
 
     GameState state = GameState::TITLE;
     int current_level = 0;
+    int weather_mode = 0; // 0=none, 1=snow(11), 2=soot(12), 3=rain(13)
+    int water_mode = 0;   // 0=water(8), 1=lava(9), 2=yellow(10)
+    bool show_planet = false;
+    float planet_x = SCREEN_W * 0.65f;
+    float planet_y = 95.0f;
+    int planet_kind = 1;
     std::size_t script_idx = 0;
     float script_wait_frames = 0.0f;
     float level_elapsed = 0.0f;
@@ -681,6 +692,10 @@ int main(int argc, char* argv[]) {
         level_elapsed = 0.0f;
         stage_spawned = 0;
         stage_killed = 0;
+        weather_mode = 0;
+        water_mode = (current_level == 2) ? 1 : 0;
+        show_planet = (current_level == 2);
+        planet_x = SCREEN_W * 0.6f;
         load_level_bg(current_level);
         play_music(bgm_levels[current_level]);
         banner_text = th_font.loaded()
@@ -773,8 +788,12 @@ int main(int argc, char* argv[]) {
         if (muzzle_flash_timer > 0.0f) muzzle_flash_timer -= dt;
         if (combo_timer > 0.0f) { combo_timer -= dt; if (combo_timer <= 0.0f) combo_count = 0; }
 
-        // Update snow on menu screens
-        if (state == GameState::TITLE || state == GameState::SHIP_SELECT) {
+        // Update weather particles (menu snow + gameplay snow/soot/rain from level*.dat)
+        if (state == GameState::TITLE || state == GameState::SHIP_SELECT || (state == GameState::PLAYING && weather_mode > 0)) {
+            if (state == GameState::PLAYING && show_planet) {
+                planet_x -= 14.0f * dt;
+                if (planet_x < -480.0f) show_planet = false;
+            }
             for (auto& s : snow) {
                 s.x += s.drift * dt;
                 s.y += s.vy * dt;
@@ -970,6 +989,20 @@ int main(int argc, char* argv[]) {
                         int delay = ev.frame_or_time;
                         if (delay > 0 && delay <= 600) {
                             script_wait_frames += static_cast<float>(delay) * 0.65f;
+                        }
+                        // Verified environment opcodes from Platypus2.RWG (_fp2level_commandnumber):
+                        // 8=water, 9=lava, 10=wateryellow, 11=snow, 12=soot, 13=rain, 14=planet
+                        if (ev.type_id == 8) water_mode = 0;
+                        else if (ev.type_id == 9) water_mode = 1;
+                        else if (ev.type_id == 10) water_mode = 2;
+                        else if (ev.type_id == 11) weather_mode = 1;
+                        else if (ev.type_id == 12) weather_mode = 2;
+                        else if (ev.type_id == 13) weather_mode = 3;
+                        else if (ev.type_id == 14) {
+                            show_planet = true;
+                            planet_kind = std::abs(ev.p[0]) % 3;
+                            planet_x = SCREEN_W + 80.0f;
+                            if (ev.p[2] > 10 && ev.p[2] < 280) planet_y = static_cast<float>(ev.p[2]);
                         }
                         // Verified directly from Platypus2.RWG (_fp2level_commandnumber):
                         // 24=coins, 25=x2, 26=pods, 27=shield, 28=life, 29=lightning
@@ -1330,6 +1363,15 @@ int main(int argc, char* argv[]) {
             SDL_RenderCopy(ren, tex_balloon, nullptr, &br1);
             SDL_RenderCopy(ren, tex_balloon, nullptr, &br2);
         }
+        if (show_planet && !on_menu && tex_planet[planet_kind % 3]) {
+            SDL_Texture* pt = tex_planet[planet_kind % 3];
+            int pw = 0, ph = 0;
+            SDL_QueryTexture(pt, nullptr, nullptr, &pw, &ph);
+            if (pw > 0 && ph > 0) {
+                SDL_Rect pr{static_cast<int>(planet_x), static_cast<int>(planet_y), pw, ph};
+                SDL_RenderCopy(ren, pt, nullptr, &pr);
+            }
+        }
         if (tex_cloud && !on_menu) {
             int cx1 = SCREEN_W - (static_cast<int>(bg_scroll * 0.14f) % (SCREEN_W + 320));
             int cx2 = SCREEN_W - (static_cast<int>(bg_scroll * 0.10f + 680) % (SCREEN_W + 320));
@@ -1355,6 +1397,24 @@ int main(int argc, char* argv[]) {
         draw_scrolling_layer(ren, tex_layer_mid,  bg_scroll * 0.65f, SCREEN_H - 300, 220);
         draw_scrolling_layer(ren, tex_layer_near, bg_scroll * 1.15f, SCREEN_H - 120, 128);
 
+        if (!on_menu && weather_mode > 0) {
+            SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
+            for (const auto& s : snow) {
+                if (weather_mode == 1) {
+                    SDL_SetRenderDrawColor(ren, 255, 255, 255, 215);
+                    SDL_Rect sf{static_cast<int>(s.x), static_cast<int>(s.y), s.sz, s.sz};
+                    SDL_RenderFillRect(ren, &sf);
+                } else if (weather_mode == 2) {
+                    SDL_SetRenderDrawColor(ren, 45, 35, 35, 200);
+                    SDL_Rect sf{static_cast<int>(s.x), static_cast<int>(s.y), s.sz + 1, s.sz + 1};
+                    SDL_RenderFillRect(ren, &sf);
+                } else {
+                    SDL_SetRenderDrawColor(ren, 175, 215, 255, 190);
+                    SDL_RenderDrawLine(ren, static_cast<int>(s.x), static_cast<int>(s.y),
+                                       static_cast<int>(s.x) - 6, static_cast<int>(s.y) + 16);
+                }
+            }
+        }
         if (on_menu) {
             SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
             for (std::size_t i = 0; i < snow.size(); ++i) {
@@ -2055,6 +2115,7 @@ int main(int argc, char* argv[]) {
     if (tex_balloon) SDL_DestroyTexture(tex_balloon);
     if (tex_boat)    SDL_DestroyTexture(tex_boat);
     if (tex_cloud)   SDL_DestroyTexture(tex_cloud);
+    for (int i = 0; i < 3; ++i) if (tex_planet[i]) SDL_DestroyTexture(tex_planet[i]);
     for (int i = 0; i < 5; ++i) if (tex_erupt[i]) SDL_DestroyTexture(tex_erupt[i]);
     if (tex_bubble) SDL_DestroyTexture(tex_bubble);
     if (tex_laser) SDL_DestroyTexture(tex_laser);
