@@ -1,0 +1,1075 @@
+#include <SDL.h>
+#include <SDL_image.h>
+#include <SDL_mixer.h>
+#include <SDL_ttf.h>
+
+#ifdef __WIIU__
+#include <whb/proc.h>
+#include <vpad/input.h>
+#include <padscore/kpad.h>
+#endif
+
+#include "level_loader.hpp"
+#include "font5x7.hpp"
+#include "lang_th.hpp"
+
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include <vector>
+
+static constexpr int SCREEN_W = 1280;
+static constexpr int SCREEN_H = 720;
+
+static std::string g_base_dir = "./";
+
+static bool file_exists(const std::string& p) {
+    FILE* f = std::fopen(p.c_str(), "rb");
+    if (f) {
+        std::fclose(f);
+        return true;
+    }
+    return false;
+}
+
+static std::string detect_base_dir() {
+    const char* candidates[] = {
+#ifdef __WIIU__
+        "fs:/vol/external01/wiiu/apps/Platypus2/",
+        "fs:/vol/external01/wiiu/apps/Platypus.2/",
+        "fs:/vol/external01/wiiu/apps/platypus2/",
+        "fs:/vol/external01/wiiu/apps/platypus.2/",
+        "sd:/wiiu/apps/Platypus2/",
+        "sd:/wiiu/apps/Platypus.2/",
+        "fs:/vol/content/",
+#endif
+        "./"
+    };
+    for (const char* dir : candidates) {
+        if (file_exists(std::string(dir) + "data/gfx/player1.bmp")) {
+            return std::string(dir);
+        }
+    }
+    return std::string(candidates[0]);
+}
+
+static std::string asset_path(const std::string& rel) {
+    return g_base_dir + rel;
+}
+
+static SDL_Texture* load_sprite(SDL_Renderer* r, const std::string& rel, bool key_top_left = true) {
+    std::string full = asset_path(rel);
+    SDL_Surface* raw = IMG_Load(full.c_str());
+    if (!raw) return nullptr;
+
+    SDL_Surface* surf = raw;
+    if (key_top_left && !SDL_ISPIXELFORMAT_ALPHA(raw->format->format)) {
+        surf = SDL_ConvertSurfaceFormat(raw, SDL_PIXELFORMAT_RGBA8888, 0);
+        SDL_FreeSurface(raw);
+        if (!surf) return nullptr;
+
+        Uint32* px = static_cast<Uint32*>(surf->pixels);
+        Uint32 key = px[0];
+        Uint8 kr = 0, kg = 0, kb = 0;
+        SDL_GetRGB(key, surf->format, &kr, &kg, &kb);
+
+        int total = surf->w * surf->h;
+        for (int i = 0; i < total; ++i) {
+            Uint8 rr = 0, gg = 0, bb = 0, aa = 0;
+            SDL_GetRGBA(px[i], surf->format, &rr, &gg, &bb, &aa);
+            int diff = std::abs(rr - kr) + std::abs(gg - kg) + std::abs(bb - kb);
+            if (diff <= 18) {
+                px[i] = SDL_MapRGBA(surf->format, rr, gg, bb, 0);
+            }
+        }
+    }
+
+    SDL_Texture* tex = SDL_CreateTextureFromSurface(r, surf);
+    if (tex) SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
+    SDL_FreeSurface(surf);
+    return tex;
+}
+
+static Mix_Chunk* load_sfx(const std::string& rel) {
+    return Mix_LoadWAV(asset_path(rel).c_str());
+}
+
+static Mix_Music* load_bgm(const std::string& rel) {
+    return Mix_LoadMUS(asset_path(rel).c_str());
+}
+
+static void draw_sky_and_sea(SDL_Renderer* r, int level_idx, bool menu_night = false) {
+    const int sky_h = SCREEN_H - 190;
+    const Uint8 top_r[5] = { 92,  70, 120,  40,  30};
+    const Uint8 top_g[5] = { 68, 120,  55,  50,  22};
+    const Uint8 top_b[5] = {240, 210, 170, 150,  85};
+    const Uint8 bot_r[5] = {125, 165, 240, 120,  90};
+    const Uint8 bot_g[5] = {215, 230, 185, 165, 120};
+    const Uint8 bot_b[5] = {252, 240, 140, 210, 180};
+
+    Uint8 tr = menu_night ? 46  : top_r[level_idx % 5];
+    Uint8 tg = menu_night ? 24  : top_g[level_idx % 5];
+    Uint8 tb = menu_night ? 185 : top_b[level_idx % 5];
+    Uint8 br = menu_night ? 92  : bot_r[level_idx % 5];
+    Uint8 bg = menu_night ? 120 : bot_g[level_idx % 5];
+    Uint8 bb = menu_night ? 245 : bot_b[level_idx % 5];
+
+    for (int y = 0; y < sky_h; y += 8) {
+        float t = static_cast<float>(y) / static_cast<float>(sky_h);
+        Uint8 cr = static_cast<Uint8>(tr * (1.0f - t) + br * t);
+        Uint8 cg = static_cast<Uint8>(tg * (1.0f - t) + bg * t);
+        Uint8 cb = static_cast<Uint8>(tb * (1.0f - t) + bb * t);
+        SDL_SetRenderDrawColor(r, cr, cg, cb, 255);
+        SDL_Rect band{0, y, SCREEN_W, 8};
+        SDL_RenderFillRect(r, &band);
+    }
+    for (int y = sky_h; y < SCREEN_H; y += 8) {
+        float t = static_cast<float>(y - sky_h) / 190.0f;
+        Uint8 cr = static_cast<Uint8>(36 * (1.0f - t) + 12 * t);
+        Uint8 cg = static_cast<Uint8>(92 * (1.0f - t) + 38 * t);
+        Uint8 cb = static_cast<Uint8>(185 * (1.0f - t) + 118 * t);
+        SDL_SetRenderDrawColor(r, cr, cg, cb, 255);
+        SDL_Rect band{0, y, SCREEN_W, 8};
+        SDL_RenderFillRect(r, &band);
+    }
+}
+
+static void draw_scrolling_layer(SDL_Renderer* r, SDL_Texture* tex, float scroll, int y, int h) {
+    if (!tex) return;
+    int tw = 0, th = 0;
+    SDL_QueryTexture(tex, nullptr, nullptr, &tw, &th);
+    if (tw <= 0 || th <= 0) return;
+
+    int draw_w = static_cast<int>(static_cast<float>(tw) * (static_cast<float>(h) / static_cast<float>(th)));
+    if (draw_w < 160) draw_w = 553;
+
+    int offset = static_cast<int>(scroll) % draw_w;
+    for (int x = -offset; x < SCREEN_W + draw_w; x += draw_w) {
+        SDL_Rect dst{x, y, draw_w, h};
+        SDL_RenderCopy(r, tex, nullptr, &dst);
+    }
+}
+
+struct SnowFlake {
+    float x, y, vy, drift;
+    int sz;
+};
+
+struct Bullet {
+    float x, y, vx, vy;
+    int dmg;
+    bool from_enemy;
+    bool active;
+};
+
+struct Enemy {
+    float x, y, vx, vy;
+    int hp;
+    int kind;
+    float phase;
+    float fire_timer;
+    bool active;
+};
+
+struct Boss {
+    bool active = false;
+    float x = 0.0f, y = 0.0f;
+    float phase = 0.0f;
+    float fire_timer = 1.0f;
+    int hp = 40;
+    int max_hp = 40;
+};
+
+struct PowerUp {
+    float x, y, vx;
+    int kind;
+    bool active;
+};
+
+struct DebrisParticle {
+    float x, y, vx, vy;
+    double angle, spin;
+    float life, max_life;
+    int tex_idx;
+    bool active;
+};
+
+enum class GameState {
+    TITLE,
+    SHIP_SELECT,
+    PLAYING,
+    GAME_OVER
+};
+
+struct InputState {
+    float move_x = 0.0f;
+    float move_y = 0.0f;
+    bool fire = false;
+    bool up_pressed = false;
+    bool down_pressed = false;
+    bool ok_pressed = false;
+    bool back_pressed = false;
+    bool exit_pressed = false;
+};
+
+struct PrevButtons {
+    bool up = false, down = false, ok = false, back = false;
+};
+
+static InputState poll_input(PrevButtons& prev) {
+    InputState in;
+    SDL_Event e;
+    while (SDL_PollEvent(&e)) {
+        if (e.type == SDL_QUIT) in.exit_pressed = true;
+    }
+
+    bool up_down = false, dn_down = false, ok_down = false, bk_down = false;
+
+#ifdef __WIIU__
+    VPADStatus vpad{};
+    VPADReadError err{};
+    if (VPADRead(VPAD_CHAN_0, &vpad, 1, &err) > 0 && err == VPAD_READ_SUCCESS) {
+        float lx = vpad.leftStick.x;
+        float ly = -vpad.leftStick.y;
+        if (std::fabs(lx) > 0.18f) in.move_x = lx;
+        if (std::fabs(ly) > 0.18f) in.move_y = ly;
+
+        if (vpad.hold & VPAD_BUTTON_LEFT)  in.move_x = -1.0f;
+        if (vpad.hold & VPAD_BUTTON_RIGHT) in.move_x =  1.0f;
+        if (vpad.hold & VPAD_BUTTON_UP)    { in.move_y = -1.0f; up_down = true; }
+        if (vpad.hold & VPAD_BUTTON_DOWN)  { in.move_y =  1.0f; dn_down = true; }
+        if (ly < -0.55f) up_down = true;
+        if (ly >  0.55f) dn_down = true;
+
+        if (vpad.hold & (VPAD_BUTTON_A | VPAD_BUTTON_B | VPAD_BUTTON_Y | VPAD_BUTTON_ZR)) in.fire = true;
+        if (vpad.hold & (VPAD_BUTTON_A | VPAD_BUTTON_PLUS)) ok_down = true;
+        if (vpad.hold & VPAD_BUTTON_B) bk_down = true;
+        if (vpad.hold & VPAD_BUTTON_MINUS) in.exit_pressed = true;
+    }
+
+    KPADStatus kpad{};
+    KPADError kerr{};
+    if (KPADReadEx(WPAD_CHAN_0, &kpad, 1, &kerr) > 0 && kerr == KPAD_ERROR_OK &&
+        kpad.extensionType == WPAD_EXT_PRO_CONTROLLER) {
+        float lx = kpad.pro.leftStick.x;
+        float ly = -kpad.pro.leftStick.y;
+        if (std::fabs(lx) > 0.18f) in.move_x = lx;
+        if (std::fabs(ly) > 0.18f) in.move_y = ly;
+
+        if (kpad.pro.hold & WPAD_PRO_BUTTON_LEFT)  in.move_x = -1.0f;
+        if (kpad.pro.hold & WPAD_PRO_BUTTON_RIGHT) in.move_x =  1.0f;
+        if (kpad.pro.hold & WPAD_PRO_BUTTON_UP)    { in.move_y = -1.0f; up_down = true; }
+        if (kpad.pro.hold & WPAD_PRO_BUTTON_DOWN)  { in.move_y =  1.0f; dn_down = true; }
+
+        if (kpad.pro.hold & (WPAD_PRO_BUTTON_A | WPAD_PRO_BUTTON_B | WPAD_PRO_BUTTON_Y | WPAD_PRO_TRIGGER_ZR)) in.fire = true;
+        if (kpad.pro.hold & (WPAD_PRO_BUTTON_A | WPAD_PRO_BUTTON_PLUS)) ok_down = true;
+        if (kpad.pro.hold & WPAD_PRO_BUTTON_B) bk_down = true;
+        if (kpad.pro.hold & WPAD_PRO_BUTTON_MINUS) in.exit_pressed = true;
+    }
+#else
+    const Uint8* ks = SDL_GetKeyboardState(nullptr);
+    if (ks[SDL_SCANCODE_LEFT]  || ks[SDL_SCANCODE_A]) in.move_x -= 1.0f;
+    if (ks[SDL_SCANCODE_RIGHT] || ks[SDL_SCANCODE_D]) in.move_x += 1.0f;
+    if (ks[SDL_SCANCODE_UP]    || ks[SDL_SCANCODE_W]) { in.move_y -= 1.0f; up_down = true; }
+    if (ks[SDL_SCANCODE_DOWN]  || ks[SDL_SCANCODE_S]) { in.move_y += 1.0f; dn_down = true; }
+    if (ks[SDL_SCANCODE_SPACE] || ks[SDL_SCANCODE_Z]) in.fire = true;
+    if (ks[SDL_SCANCODE_RETURN]) ok_down = true;
+    if (ks[SDL_SCANCODE_BACKSPACE] || ks[SDL_SCANCODE_X]) bk_down = true;
+    if (ks[SDL_SCANCODE_ESCAPE]) in.exit_pressed = true;
+#endif
+
+    in.up_pressed   = up_down && !prev.up;
+    in.down_pressed = dn_down && !prev.down;
+    in.ok_pressed   = ok_down && !prev.ok;
+    in.back_pressed = bk_down && !prev.back;
+    prev.up   = up_down;
+    prev.down = dn_down;
+    prev.ok   = ok_down;
+    prev.back = bk_down;
+    return in;
+}
+
+static bool rects_overlap(float ax, float ay, float aw, float ah,
+                          float bx, float by, float bw, float bh) {
+    return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
+}
+
+static void spawn_debris_burst(std::vector<DebrisParticle>& debris, float cx, float cy, int count) {
+    for (int i = 0; i < count; ++i) {
+        float ang = static_cast<float>(std::rand() % 628) / 100.0f;
+        float spd = 90.0f + static_cast<float>(std::rand() % 240);
+        debris.push_back({
+            cx, cy,
+            std::cos(ang) * spd,
+            std::sin(ang) * spd - 100.0f,
+            static_cast<double>(std::rand() % 360),
+            static_cast<double>((std::rand() % 400) - 200),
+            0.75f + static_cast<float>(std::rand() % 35) / 100.0f,
+            1.0f,
+            std::rand() % 4,
+            true
+        });
+    }
+}
+
+static std::string format_score_padded(int score) {
+    char buf[16];
+    std::snprintf(buf, sizeof(buf), "%08d", score);
+    return std::string(buf);
+}
+
+static std::string format_timer(float secs) {
+    int total = static_cast<int>(secs);
+    char buf[16];
+    std::snprintf(buf, sizeof(buf), "%02d:%02d", total / 60, total % 60);
+    return std::string(buf);
+}
+
+int main(int argc, char* argv[]) {
+    (void)argc;
+    (void)argv;
+
+#ifdef __WIIU__
+    WHBProcInit();
+    KPADInit();
+    WPADEnableURCC(1);
+#endif
+
+    g_base_dir = detect_base_dir();
+
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO) < 0) return 1;
+    IMG_Init(IMG_INIT_PNG | IMG_INIT_JPG);
+    TTF_Init();
+    Mix_OpenAudio(44100, MIX_DEFAULT_FORMAT, 2, 2048);
+
+    SDL_Window* win = SDL_CreateWindow("Platypus 2 Wii U",
+        SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+        SCREEN_W, SCREEN_H, SDL_WINDOW_SHOWN);
+    SDL_Renderer* ren = SDL_CreateRenderer(win, -1,
+        SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
+
+    ThaiFont th_font;
+    const char* font_candidates[] = { "font_th.ttf", "data/font/font_th.ttf", "data/font/thai.ttf", "thai.ttf" };
+    for (const char* fc : font_candidates) {
+        std::string fp = asset_path(fc);
+        if (file_exists(fp)) {
+            th_font.load(fp);
+            if (th_font.loaded()) break;
+        }
+    }
+
+    SDL_Texture* tex_layer_far  = load_sprite(ren, "data/layers/dune1-3.bmp", true);
+    SDL_Texture* tex_layer_mid  = load_sprite(ren, "data/layers/dune1-1.bmp", true);
+    SDL_Texture* tex_layer_near = load_sprite(ren, "data/layers/dune1-2.bmp", true);
+
+    SDL_Texture* tex_logo     = load_sprite(ren, "data/interface/title_masked.png", true);
+    SDL_Texture* tex_citric   = load_sprite(ren, "data/interface/logo1.png", false);
+    SDL_Texture* tex_idigicon = load_sprite(ren, "data/interface/logo2.png", false);
+    SDL_Texture* tex_heart    = load_sprite(ren, "data/interface/heart.png", false);
+    SDL_Texture* tex_crate    = load_sprite(ren, "data/gfx/crate.bmp", true);
+    SDL_Texture* tex_shiptype[4] = {
+        load_sprite(ren, "data/interface/shiptype1.png", false),
+        load_sprite(ren, "data/interface/shiptype2.png", false),
+        load_sprite(ren, "data/interface/shiptype3.png", false),
+        load_sprite(ren, "data/interface/shiptype4.png", false)
+    };
+
+    SDL_Texture* tex_player       = load_sprite(ren, "data/gfx/player1.bmp", true);
+    SDL_Texture* tex_bullet       = load_sprite(ren, "data/gfx/bulletfront.bmp", true);
+    SDL_Texture* tex_enemy_bullet = load_sprite(ren, "data/enemies/bullet.bmp", true);
+    SDL_Texture* tex_enemy[3] = {
+        load_sprite(ren, "data/enemies/saucer.bmp", true),
+        load_sprite(ren, "data/enemies/bomber1.bmp", true),
+        load_sprite(ren, "data/enemies/gunship.bmp", true)
+    };
+    SDL_Texture* tex_boss1 = load_sprite(ren, "data/enemies/boss1-1.bmp", true);
+
+    SDL_Texture* tex_debris[4] = {
+        load_sprite(ren, "data/gfx/debris1-1.png", true),
+        load_sprite(ren, "data/gfx/debris2-1.png", true),
+        load_sprite(ren, "data/gfx/debris3-1.png", true),
+        load_sprite(ren, "data/gfx/debris4-1.png", true)
+    };
+
+    Mix_Music* bgm_title      = load_bgm("music/title.ogg");
+    Mix_Music* bgm_shipselect = load_bgm("music/shipselect.ogg");
+    Mix_Music* bgm_levels[5]  = {
+        load_bgm("music/level1.ogg"),
+        load_bgm("music/level2.ogg"),
+        load_bgm("music/level3.ogg"),
+        load_bgm("music/level4.ogg"),
+        load_bgm("music/level5.ogg")
+    };
+    Mix_Chunk* sfx_bullet       = load_sfx("data/sound/bullet.ogg");
+    Mix_Chunk* sfx_enemy_bullet = load_sfx("data/sound/enemybullet.ogg");
+    Mix_Chunk* sfx_powerup      = load_sfx("data/sound/powerup.ogg");
+    Mix_Chunk* sfx_3way         = load_sfx("data/sound/3way.ogg");
+    Mix_Chunk* sfx_rapid        = load_sfx("data/sound/rapid.ogg");
+    Mix_Chunk* sfx_expl[3] = {
+        load_sfx("data/sound/explosion1.ogg"),
+        load_sfx("data/sound/explosion2.ogg"),
+        load_sfx("data/sound/explosion3.ogg")
+    };
+
+    std::vector<LevelEvent> levels[5];
+    for (int i = 0; i < 5; ++i) {
+        levels[i] = load_level_dat(asset_path("data/levels/level" + std::to_string(i + 1) + ".dat"));
+    }
+
+    // Snowflakes for real Platypus 2 title / ship-select atmosphere
+    std::vector<SnowFlake> snow(55);
+    for (auto& s : snow) {
+        s.x = static_cast<float>(std::rand() % SCREEN_W);
+        s.y = static_cast<float>(std::rand() % SCREEN_H);
+        s.vy = 28.0f + static_cast<float>(std::rand() % 55);
+        s.drift = static_cast<float>((std::rand() % 40) - 20);
+        s.sz = 2 + (std::rand() % 4);
+    }
+
+    bool music_on = true;
+    int difficulty = 0; // 0=EASY, 1=NORMAL, 2=HARD
+    int menu_cursor = 0; // 0=START, 1=DIFF, 2=MUSIC, 3=EXIT
+    int selected_ship_type = 0; // 0..3 => TYPE-1..4
+
+    auto play_music = [&](Mix_Music* m) {
+        if (!m) return;
+        Mix_PlayMusic(m, -1);
+        Mix_VolumeMusic(music_on ? MIX_MAX_VOLUME : 0);
+    };
+
+    play_music(bgm_title);
+
+    GameState state = GameState::TITLE;
+    int current_level = 0;
+    std::size_t script_idx = 0;
+    float script_wait_frames = 0.0f;
+    float level_elapsed = 0.0f;
+    int next_boss_score = 2500;
+
+    float px = 140.0f, py = SCREEN_H * 0.5f - 36.0f;
+    int lives = 3;
+    int score = 0;
+    int weapon_mode = 0; // 0=twin, 1=3way, 2=rapid, 3=heavy
+    float weapon_timer = 0.0f;
+    float fire_cooldown = 0.0f;
+    float bg_scroll = 0.0f;
+    float invuln_timer = 0.0f;
+    float anim_timer = 0.0f;
+    float fallback_spawn_timer = 1.2f;
+    int player_tilt = 2;
+    PrevButtons prev{};
+
+    std::vector<Bullet> bullets;
+    std::vector<Enemy> enemies;
+    std::vector<PowerUp> powerups;
+    std::vector<DebrisParticle> debris;
+    Boss boss;
+
+    auto load_level_bg = [&](int lvl_idx) {
+        int n = (lvl_idx % 5) + 1;
+        SDL_Texture* f = load_sprite(ren, "data/layers/dune" + std::to_string(n) + "-3.bmp", true);
+        SDL_Texture* m = load_sprite(ren, "data/layers/dune" + std::to_string(n) + "-1.bmp", true);
+        SDL_Texture* nr = load_sprite(ren, "data/layers/dune" + std::to_string(n) + "-2.bmp", true);
+        if (f)  { if (tex_layer_far)  SDL_DestroyTexture(tex_layer_far);  tex_layer_far  = f; }
+        if (m)  { if (tex_layer_mid)  SDL_DestroyTexture(tex_layer_mid);  tex_layer_mid  = m; }
+        if (nr) { if (tex_layer_near) SDL_DestroyTexture(tex_layer_near); tex_layer_near = nr; }
+    };
+
+    auto start_level = [&](int lvl_idx) {
+        current_level = lvl_idx % 5;
+        script_idx = 0;
+        script_wait_frames = 30.0f;
+        level_elapsed = 0.0f;
+        load_level_bg(current_level);
+        play_music(bgm_levels[current_level]);
+    };
+
+    auto reset_game = [&]() {
+        px = 140.0f;
+        py = SCREEN_H * 0.5f - 36.0f;
+        lives = (difficulty == 0) ? 4 : (difficulty == 1 ? 3 : 2);
+        score = 0;
+        next_boss_score = 2500;
+        weapon_mode = selected_ship_type;
+        weapon_timer = 0.0f;
+        fire_cooldown = 0.0f;
+        invuln_timer = 1.5f;
+        fallback_spawn_timer = 1.2f;
+        boss = Boss{};
+        bullets.clear();
+        enemies.clear();
+        powerups.clear();
+        debris.clear();
+        start_level(0);
+        state = GameState::PLAYING;
+    };
+
+    Uint32 last_ticks = SDL_GetTicks();
+    bool running = true;
+
+#ifdef __WIIU__
+    while (WHBProcIsRunning() && running) {
+#else
+    while (running) {
+#endif
+        Uint32 now = SDL_GetTicks();
+        float dt = (now - last_ticks) / 1000.0f;
+        if (dt > 0.05f) dt = 0.05f;
+        last_ticks = now;
+
+        InputState in = poll_input(prev);
+        if (in.exit_pressed) { running = false; break; }
+
+        bg_scroll += (110.0f + current_level * 18.0f) * dt;
+        anim_timer += dt * 10.0f;
+
+        // Update snow on menu screens
+        if (state == GameState::TITLE || state == GameState::SHIP_SELECT) {
+            for (auto& s : snow) {
+                s.x += s.drift * dt;
+                s.y += s.vy * dt;
+                if (s.y > SCREEN_H) { s.y = -6.0f; s.x = static_cast<float>(std::rand() % SCREEN_W); }
+                if (s.x < 0) s.x += SCREEN_W;
+                if (s.x > SCREEN_W) s.x -= SCREEN_W;
+            }
+        }
+
+        if (state == GameState::TITLE) {
+            if (in.up_pressed)   menu_cursor = (menu_cursor + 3) % 4;
+            if (in.down_pressed) menu_cursor = (menu_cursor + 1) % 4;
+            if (in.ok_pressed) {
+                if (menu_cursor == 0) {
+                    state = GameState::SHIP_SELECT;
+                    if (bgm_shipselect) play_music(bgm_shipselect);
+                } else if (menu_cursor == 1) {
+                    difficulty = (difficulty + 1) % 3;
+                } else if (menu_cursor == 2) {
+                    music_on = !music_on;
+                    Mix_VolumeMusic(music_on ? MIX_MAX_VOLUME : 0);
+                } else if (menu_cursor == 3) {
+                    running = false;
+                    break;
+                }
+            }
+        } else if (state == GameState::SHIP_SELECT) {
+            if (in.up_pressed)   selected_ship_type = (selected_ship_type + 3) % 4;
+            if (in.down_pressed) selected_ship_type = (selected_ship_type + 1) % 4;
+            if (in.back_pressed) {
+                state = GameState::TITLE;
+                play_music(bgm_title);
+            } else if (in.ok_pressed) {
+                reset_game();
+            }
+        } else if (state == GameState::GAME_OVER) {
+            if (in.ok_pressed) {
+                state = GameState::TITLE;
+                play_music(bgm_title);
+            }
+        } else if (state == GameState::PLAYING) {
+            level_elapsed += dt;
+            float diff_mult = (difficulty == 0) ? 0.85f : (difficulty == 1 ? 1.0f : 1.3f);
+
+            const float speed = 440.0f;
+            px += in.move_x * speed * dt;
+            py += in.move_y * speed * dt;
+            if (px < 16.0f) px = 16.0f;
+            if (px > SCREEN_W - 120.0f) px = SCREEN_W - 120.0f;
+            if (py < 16.0f) py = 16.0f;
+            if (py > SCREEN_H - 90.0f) py = SCREEN_H - 90.0f;
+
+            if (in.move_y < -0.25f) player_tilt = 0;
+            else if (in.move_y > 0.25f) player_tilt = 4;
+            else player_tilt = 2;
+
+            if (invuln_timer > 0.0f) invuln_timer -= dt;
+            if (fire_cooldown > 0.0f) fire_cooldown -= dt;
+            if (weapon_timer > 0.0f) {
+                weapon_timer -= dt;
+                if (weapon_timer <= 0.0f) weapon_mode = selected_ship_type;
+            }
+
+            if (in.fire && fire_cooldown <= 0.0f) {
+                if (weapon_mode == 1) {
+                    // TYPE-2: 3-Way Spread
+                    bullets.push_back({px + 96.0f, py + 32.0f, 880.0f,   0.0f, 1, false, true});
+                    bullets.push_back({px + 92.0f, py + 24.0f, 840.0f, -190.0f, 1, false, true});
+                    bullets.push_back({px + 92.0f, py + 40.0f, 840.0f,  190.0f, 1, false, true});
+                    fire_cooldown = 0.17f;
+                } else if (weapon_mode == 2) {
+                    // TYPE-3: Rapid Fire
+                    bullets.push_back({px + 96.0f, py + 32.0f, 940.0f, 0.0f, 1, false, true});
+                    fire_cooldown = 0.075f;
+                } else if (weapon_mode == 3) {
+                    // TYPE-4: Heavy Pulse
+                    bullets.push_back({px + 96.0f, py + 28.0f, 760.0f, 0.0f, 3, false, true});
+                    fire_cooldown = 0.24f;
+                } else {
+                    // TYPE-1: Twin Shot
+                    bullets.push_back({px + 96.0f, py + 22.0f, 900.0f, 0.0f, 1, false, true});
+                    bullets.push_back({px + 96.0f, py + 42.0f, 900.0f, 0.0f, 1, false, true});
+                    fire_cooldown = 0.16f;
+                }
+                if (sfx_bullet) Mix_PlayChannel(-1, sfx_bullet, 0);
+            }
+
+            if (!boss.active && score >= next_boss_score) {
+                boss.active = true;
+                boss.x = SCREEN_W + 60.0f;
+                boss.y = SCREEN_H * 0.5f - 130.0f;
+                boss.phase = 0.0f;
+                boss.fire_timer = 1.2f;
+                boss.max_hp = static_cast<int>((35 + current_level * 15) * diff_mult);
+                boss.hp = boss.max_hp;
+            }
+
+            if (!boss.active) {
+                const auto& script = levels[current_level];
+                if (!script.empty()) {
+                    script_wait_frames -= dt * 60.0f;
+                    int guard = 0;
+                    while (script_wait_frames <= 0.0f && guard < 16) {
+                        guard++;
+                        if (script_idx >= script.size()) {
+                            boss.active = true;
+                            boss.x = SCREEN_W + 60.0f;
+                            boss.y = SCREEN_H * 0.5f - 130.0f;
+                            boss.max_hp = static_cast<int>((35 + current_level * 15) * diff_mult);
+                            boss.hp = boss.max_hp;
+                            break;
+                        }
+                        const LevelEvent& ev = script[script_idx++];
+                        int delay = ev.frame_or_time;
+                        if (delay > 0 && delay <= 600) {
+                            script_wait_frames += static_cast<float>(delay) * 0.65f;
+                        }
+                        if (ev.type_id == 21 || ev.type_id == 22) {
+                            int kind = std::abs(ev.p[0]) % 3;
+                            float spawn_y = 70.0f + static_cast<float>(std::rand() % (SCREEN_H - 180));
+                            if (ev.p[2] > 40 && ev.p[2] < SCREEN_H - 100) spawn_y = static_cast<float>(ev.p[2]);
+                            int count = (ev.type_id == 22) ? 2 : 1;
+                            for (int c = 0; c < count; ++c) {
+                                int hp = static_cast<int>(((kind == 2) ? 3 : (kind == 1 ? 2 : 1)) * diff_mult);
+                                if (hp < 1) hp = 1;
+                                float evx = (-210.0f - (kind * 35.0f) - (current_level * 15.0f)) * diff_mult;
+                                enemies.push_back({
+                                    SCREEN_W + 40.0f + c * 90.0f,
+                                    spawn_y + (c * 34.0f - (count > 1 ? 17.0f : 0.0f)),
+                                    evx, 0.0f, hp, kind,
+                                    static_cast<float>(std::rand() % 628) / 100.0f,
+                                    1.2f + (std::rand() % 180) / 100.0f,
+                                    true
+                                });
+                            }
+                            fallback_spawn_timer = 1.8f;
+                        }
+                    }
+                }
+
+                fallback_spawn_timer -= dt;
+                if (fallback_spawn_timer <= 0.0f) {
+                    int kind = std::rand() % 3;
+                    float spawn_y = 80.0f + (std::rand() % (SCREEN_H - 200));
+                    int hp = (kind == 2) ? 3 : (kind == 1 ? 2 : 1);
+                    enemies.push_back({
+                        SCREEN_W + 40.0f, spawn_y,
+                        (-220.0f - kind * 30.0f) * diff_mult, 0.0f, hp, kind,
+                        static_cast<float>(std::rand() % 628) / 100.0f,
+                        1.5f, true
+                    });
+                    fallback_spawn_timer = 1.4f;
+                }
+            }
+
+            if (boss.active) {
+                boss.phase += dt * 1.8f;
+                if (boss.x > SCREEN_W - 310.0f) boss.x -= 140.0f * dt;
+                else boss.y = (SCREEN_H * 0.5f - 138.0f) + std::sin(boss.phase) * 150.0f;
+                boss.fire_timer -= dt;
+                if (boss.fire_timer <= 0.0f) {
+                    bullets.push_back({boss.x, boss.y + 80.0f,  -460.0f * diff_mult,  -90.0f, 1, true, true});
+                    bullets.push_back({boss.x, boss.y + 130.0f, -480.0f * diff_mult,    0.0f, 1, true, true});
+                    bullets.push_back({boss.x, boss.y + 180.0f, -460.0f * diff_mult,   90.0f, 1, true, true});
+                    if (sfx_enemy_bullet) Mix_PlayChannel(-1, sfx_enemy_bullet, 0);
+                    boss.fire_timer = 1.35f / diff_mult;
+                }
+                for (auto& b : bullets) {
+                    if (!b.active || b.from_enemy) continue;
+                    if (rects_overlap(b.x, b.y, 44, 18, boss.x + 20, boss.y + 20, 210, 230)) {
+                        b.active = false;
+                        boss.hp -= b.dmg;
+                        spawn_debris_burst(debris, b.x, b.y, 2);
+                        if (boss.hp <= 0) {
+                            boss.active = false;
+                            score += 1000;
+                            next_boss_score = score + 2500;
+                            spawn_debris_burst(debris, boss.x + 120.0f, boss.y + 120.0f, 24);
+                            if (sfx_expl[2]) Mix_PlayChannel(-1, sfx_expl[2], 0);
+                            if (sfx_expl[0]) Mix_PlayChannel(-1, sfx_expl[0], 0);
+                            start_level(current_level + 1);
+                            break;
+                        }
+                    }
+                }
+            }
+
+            for (auto& b : bullets) {
+                if (!b.active) continue;
+                b.x += b.vx * dt;
+                b.y += b.vy * dt;
+                if (b.x > SCREEN_W + 50.0f || b.x < -50.0f || b.y < -50.0f || b.y > SCREEN_H + 50.0f) {
+                    b.active = false;
+                }
+                if (b.from_enemy && invuln_timer <= 0.0f &&
+                    rects_overlap(b.x, b.y, 18, 14, px + 14, py + 12, 74, 44)) {
+                    b.active = false;
+                    spawn_debris_burst(debris, px + 40.0f, py + 30.0f, 10);
+                    if (sfx_expl[0]) Mix_PlayChannel(-1, sfx_expl[0], 0);
+                    lives--;
+                    invuln_timer = 2.0f;
+                    if (lives <= 0) {
+                        state = GameState::GAME_OVER;
+                        play_music(bgm_title);
+                    }
+                }
+            }
+
+            for (auto& en : enemies) {
+                if (!en.active) continue;
+                en.phase += dt * 3.0f;
+                en.x += en.vx * dt;
+                en.y += std::sin(en.phase) * 70.0f * dt;
+                en.fire_timer -= dt;
+                if (en.fire_timer <= 0.0f && en.x < SCREEN_W - 80.0f && en.x > 180.0f) {
+                    if (en.kind >= 1) {
+                        bullets.push_back({en.x - 10.0f, en.y + 24.0f, -430.0f * diff_mult, 0.0f, 1, true, true});
+                        if (sfx_enemy_bullet) Mix_PlayChannel(-1, sfx_enemy_bullet, 0);
+                    }
+                    en.fire_timer = (1.8f + (std::rand() % 120) / 100.0f) / diff_mult;
+                }
+                if (en.x < -140.0f) en.active = false;
+
+                float ew = (en.kind == 2) ? 104.0f : 90.0f;
+                float eh = (en.kind == 2) ? 88.0f : 56.0f;
+
+                for (auto& b : bullets) {
+                    if (!b.active || b.from_enemy) continue;
+                    if (rects_overlap(b.x, b.y, 44, 18, en.x, en.y, ew, eh)) {
+                        b.active = false;
+                        en.hp -= b.dmg;
+                        if (en.hp <= 0) {
+                            en.active = false;
+                            score += (en.kind + 1) * 100;
+                            spawn_debris_burst(debris, en.x + ew * 0.5f, en.y + eh * 0.5f, 8);
+                            int s_idx = std::rand() % 3;
+                            if (sfx_expl[s_idx]) Mix_PlayChannel(-1, sfx_expl[s_idx], 0);
+                            if ((std::rand() % 100) < 18) {
+                                powerups.push_back({en.x, en.y + 10.0f, -140.0f, 1 + (std::rand() % 3), true});
+                            }
+                            break;
+                        }
+                    }
+                }
+
+                if (en.active && invuln_timer <= 0.0f &&
+                    rects_overlap(px + 12, py + 12, 76, 44, en.x + 8, en.y + 8, ew - 16, eh - 16)) {
+                    en.active = false;
+                    spawn_debris_burst(debris, px + 40.0f, py + 30.0f, 10);
+                    if (sfx_expl[0]) Mix_PlayChannel(-1, sfx_expl[0], 0);
+                    lives--;
+                    invuln_timer = 2.0f;
+                    if (lives <= 0) {
+                        state = GameState::GAME_OVER;
+                        play_music(bgm_title);
+                    }
+                }
+            }
+
+            for (auto& pu : powerups) {
+                if (!pu.active) continue;
+                pu.x += pu.vx * dt;
+                if (pu.x < -60.0f) pu.active = false;
+                if (rects_overlap(pu.x, pu.y, 44, 52, px, py, 102, 74)) {
+                    pu.active = false;
+                    weapon_mode = pu.kind;
+                    weapon_timer = 12.0f;
+                    score += 250;
+                    if (sfx_powerup) Mix_PlayChannel(-1, sfx_powerup, 0);
+                    if (pu.kind == 2 && sfx_rapid) Mix_PlayChannel(-1, sfx_rapid, 0);
+                    if (pu.kind == 1 && sfx_3way) Mix_PlayChannel(-1, sfx_3way, 0);
+                }
+            }
+
+            for (auto& d : debris) {
+                if (!d.active) continue;
+                d.x += d.vx * dt;
+                d.y += d.vy * dt;
+                d.vy += 420.0f * dt;
+                d.angle += d.spin * dt;
+                d.life -= dt;
+                if (d.life <= 0.0f) d.active = false;
+            }
+        }
+
+        // ---- RENDER ----
+        bool on_menu = (state == GameState::TITLE || state == GameState::SHIP_SELECT);
+        draw_sky_and_sea(ren, current_level, on_menu);
+        draw_scrolling_layer(ren, tex_layer_far,  bg_scroll * 0.25f, SCREEN_H - 460, 320);
+        draw_scrolling_layer(ren, tex_layer_mid,  bg_scroll * 0.65f, SCREEN_H - 300, 220);
+        draw_scrolling_layer(ren, tex_layer_near, bg_scroll * 1.15f, SCREEN_H - 120, 128);
+
+        if (on_menu) {
+            SDL_SetRenderDrawColor(ren, 255, 255, 255, 220);
+            for (const auto& s : snow) {
+                SDL_Rect sf{static_cast<int>(s.x), static_cast<int>(s.y), s.sz, s.sz};
+                SDL_RenderFillRect(ren, &sf);
+            }
+        }
+
+        if (state == GameState::TITLE) {
+            if (tex_logo) {
+                SDL_Rect lr{SCREEN_W / 2 - 260, 28, 520, 260};
+                SDL_RenderCopy(ren, tex_logo, nullptr, &lr);
+            }
+
+            const UiText diff_lbl = (difficulty == 0) ? Lang::DIFF_EASY :
+                                    (difficulty == 1) ? Lang::DIFF_NORMAL : Lang::DIFF_HARD;
+            const UiText mus_lbl  = music_on ? Lang::ON : Lang::OFF;
+
+            std::string items_th[4] = {
+                Lang::MENU_START.th,
+                std::string(Lang::MENU_DIFF.th) + ": " + diff_lbl.th,
+                std::string(Lang::MENU_MUSIC.th) + ": " + mus_lbl.th,
+                Lang::MENU_EXIT.th
+            };
+            std::string items_en[4] = {
+                Lang::MENU_START.en,
+                std::string(Lang::MENU_DIFF.en) + ": " + diff_lbl.en,
+                std::string(Lang::MENU_MUSIC.en) + ": " + mus_lbl.en,
+                Lang::MENU_EXIT.en
+            };
+
+            for (int i = 0; i < 4; ++i) {
+                int y = 325 + i * 64;
+                bool sel = (i == menu_cursor);
+                if (sel) {
+                    SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
+                    SDL_SetRenderDrawColor(ren, 255, 255, 255, 90);
+                    SDL_Rect bar{SCREEN_W / 2 - 240, y - 6, 480, 48};
+                    SDL_RenderFillRect(ren, &bar);
+                }
+                SDL_Color col = sel ? SDL_Color{255, 255, 255, 255} : SDL_Color{255, 195, 55, 255};
+                if (th_font.loaded()) {
+                    th_font.draw(ren, th_font.med, items_th[i], 0, y, col, true, SCREEN_W);
+                } else {
+                    draw_text_centered(ren, items_en[i], SCREEN_W, y + 6, 3, col.r, col.g, col.b);
+                }
+            }
+
+            if (tex_citric) {
+                SDL_Rect cr{36, SCREEN_H - 130, 120, 104};
+                SDL_RenderCopy(ren, tex_citric, nullptr, &cr);
+            }
+            if (tex_idigicon) {
+                SDL_Rect ir{SCREEN_W - 180, SCREEN_H - 96, 140, 58};
+                SDL_RenderCopy(ren, tex_idigicon, nullptr, &ir);
+            }
+        } else if (state == GameState::SHIP_SELECT) {
+            if (th_font.loaded()) {
+                th_font.draw(ren, th_font.big, Lang::SHIP_TITLE.th, 0, 52, {255, 105, 80, 255}, true, SCREEN_W);
+            } else {
+                draw_text_centered(ren, Lang::SHIP_TITLE.en, SCREEN_W, 60, 5, 255, 105, 80);
+            }
+
+            // Ship preview
+            if (tex_player) {
+                SDL_Rect src{120, 0, 60, 49};
+                SDL_Rect dst{SCREEN_W / 2 - 110, 148, 120, 98};
+                SDL_RenderCopy(ren, tex_player, &src, &dst);
+            }
+            if (tex_shiptype[selected_ship_type]) {
+                SDL_Rect st{SCREEN_W / 2 + 24, 152, 92, 92};
+                SDL_RenderCopy(ren, tex_shiptype[selected_ship_type], nullptr, &st);
+            }
+
+            for (int i = 0; i < 4; ++i) {
+                int y = 290 + i * 66;
+                bool sel = (i == selected_ship_type);
+                if (sel) {
+                    SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
+                    SDL_SetRenderDrawColor(ren, 255, 255, 255, 90);
+                    SDL_Rect bar{SCREEN_W / 2 - 280, y - 6, 560, 48};
+                    SDL_RenderFillRect(ren, &bar);
+                }
+                SDL_Color col = sel ? SDL_Color{255, 255, 255, 255} : SDL_Color{255, 195, 55, 255};
+                if (th_font.loaded()) {
+                    th_font.draw(ren, th_font.med, Lang::SHIP_TYPE[i].th, 0, y, col, true, SCREEN_W);
+                } else {
+                    draw_text_centered(ren, Lang::SHIP_TYPE[i].en, SCREEN_W, y + 6, 3, col.r, col.g, col.b);
+                }
+            }
+
+            if (th_font.loaded()) {
+                th_font.draw(ren, th_font.sm, Lang::SHIP_HINT.th, 0, SCREEN_H - 64, {255, 240, 190, 255}, true, SCREEN_W);
+            } else {
+                draw_text_centered(ren, Lang::SHIP_HINT.en, SCREEN_W, SCREEN_H - 56, 2, 255, 240, 190);
+            }
+        } else {
+            bool visible = (invuln_timer <= 0.0f) || ((static_cast<int>(invuln_timer * 10) % 2) == 0);
+            if (visible && state == GameState::PLAYING && tex_player) {
+                SDL_Rect src{player_tilt * 60, 0, 60, 49};
+                SDL_Rect dst{static_cast<int>(px), static_cast<int>(py), 102, 83};
+                SDL_RenderCopy(ren, tex_player, &src, &dst);
+            }
+
+            for (const auto& b : bullets) {
+                if (!b.active) continue;
+                if (b.from_enemy) {
+                    int ef = static_cast<int>(anim_timer) % 16;
+                    SDL_Rect src{ef * 15, 0, 15, 12};
+                    SDL_Rect dst{static_cast<int>(b.x), static_cast<int>(b.y), 24, 19};
+                    if (tex_enemy_bullet) SDL_RenderCopy(ren, tex_enemy_bullet, &src, &dst);
+                } else {
+                    SDL_Rect src{0, 0, 37, 16};
+                    int bw = (b.dmg >= 3) ? 72 : 52;
+                    int bh = (b.dmg >= 3) ? 30 : 22;
+                    SDL_Rect dst{static_cast<int>(b.x), static_cast<int>(b.y), bw, bh};
+                    if (tex_bullet) SDL_RenderCopy(ren, tex_bullet, &src, &dst);
+                }
+            }
+
+            for (const auto& pu : powerups) {
+                if (!pu.active) continue;
+                SDL_Rect dst{static_cast<int>(pu.x), static_cast<int>(pu.y), 48, 58};
+                if (tex_crate) SDL_RenderCopy(ren, tex_crate, nullptr, &dst);
+            }
+
+            for (const auto& en : enemies) {
+                if (!en.active) continue;
+                SDL_Rect src{0, 0, 60, 35};
+                SDL_Rect dst{static_cast<int>(en.x), static_cast<int>(en.y), 96, 56};
+                if (en.kind == 0) {
+                    int f = static_cast<int>(anim_timer + en.phase) % 5;
+                    src = {f * 60, 0, 60, 35};
+                } else if (en.kind == 1) {
+                    int f = static_cast<int>(anim_timer + en.phase) % 2;
+                    src = {f * 65, 0, 65, 35};
+                } else {
+                    int f = static_cast<int>(anim_timer * 0.5f + en.phase) % 6;
+                    src = {(f % 3) * 106, (f / 3) * 103, 106, 103};
+                    dst = {static_cast<int>(en.x), static_cast<int>(en.y), 112, 106};
+                }
+                if (tex_enemy[en.kind]) SDL_RenderCopy(ren, tex_enemy[en.kind], &src, &dst);
+            }
+
+            if (boss.active) {
+                SDL_Rect dst{static_cast<int>(boss.x), static_cast<int>(boss.y), 259, 277};
+                if (tex_boss1) SDL_RenderCopy(ren, tex_boss1, nullptr, &dst);
+                int bar_w = 420;
+                int fill_w = static_cast<int>(static_cast<float>(boss.hp) / static_cast<float>(boss.max_hp) * bar_w);
+                SDL_SetRenderDrawColor(ren, 40, 20, 20, 200);
+                SDL_Rect bg_bar{SCREEN_W / 2 - bar_w / 2, 82, bar_w, 16};
+                SDL_RenderFillRect(ren, &bg_bar);
+                SDL_SetRenderDrawColor(ren, 255, 70, 70, 255);
+                SDL_Rect fg_bar{SCREEN_W / 2 - bar_w / 2, 82, fill_w, 16};
+                SDL_RenderFillRect(ren, &fg_bar);
+                if (th_font.loaded()) {
+                    th_font.draw(ren, th_font.sm, Lang::BOSS.th, 0, 56, {255,110,110,255}, true, SCREEN_W);
+                } else {
+                    draw_text_centered(ren, Lang::BOSS.en, SCREEN_W, 60, 2, 255, 110, 110);
+                }
+            }
+
+            for (const auto& d : debris) {
+                if (!d.active) continue;
+                SDL_Texture* dt_tex = tex_debris[d.tex_idx % 4];
+                if (dt_tex) {
+                    Uint8 alpha = static_cast<Uint8>(255.0f * (d.life / d.max_life));
+                    SDL_SetTextureAlphaMod(dt_tex, alpha);
+                    SDL_Rect dst{static_cast<int>(d.x - 24), static_cast<int>(d.y - 12), 48, 25};
+                    SDL_RenderCopyEx(ren, dt_tex, nullptr, &dst, d.angle, nullptr, SDL_FLIP_NONE);
+                }
+            }
+
+            if (th_font.loaded()) {
+                th_font.draw(ren, th_font.med, std::string(Lang::SCORE.th) + " " + format_score_padded(score),
+                             36, 18, {255, 210, 60, 255});
+                th_font.draw(ren, th_font.med, format_timer(level_elapsed), 0, 18, {255, 255, 255, 255}, true, SCREEN_W);
+                th_font.draw(ren, th_font.med, std::string(Lang::LEVEL.th) + " " + std::to_string(current_level + 1),
+                             SCREEN_W - 140, 18, {255, 255, 255, 255});
+                if (weapon_mode == 1) th_font.draw(ren, th_font.med, Lang::THREE_WAY.th, 360, 20, {255, 180, 60, 255});
+                else if (weapon_mode == 2) th_font.draw(ren, th_font.med, Lang::RAPID.th, 360, 20, {90, 240, 255, 255});
+                else if (weapon_mode == 3) th_font.draw(ren, th_font.med, Lang::HEAVY.th, 360, 20, {150, 255, 120, 255});
+            } else {
+                draw_text(ren, format_score_padded(score), 36, 22, 4, 255, 195, 50);
+                draw_text_centered(ren, format_timer(level_elapsed), SCREEN_W, 24, 4, 255, 255, 255);
+                draw_text(ren, "LV:" + std::to_string(current_level + 1), SCREEN_W - 140, 24, 4, 255, 255, 255);
+            }
+
+            for (int i = 0; i < lives; ++i) {
+                SDL_Rect hr{36 + i * 48, SCREEN_H - 64, 38, 38};
+                if (tex_heart) SDL_RenderCopy(ren, tex_heart, nullptr, &hr);
+            }
+
+            if (state == GameState::GAME_OVER) {
+                if (th_font.loaded()) {
+                    th_font.draw(ren, th_font.big, Lang::GAME_OVER.th, 0, SCREEN_H / 2 - 70, {255,70,70,255}, true, SCREEN_W);
+                    th_font.draw(ren, th_font.med, std::string(Lang::SCORE.th) + " " + format_score_padded(score),
+                                 0, SCREEN_H / 2 + 12, {255,230,90,255}, true, SCREEN_W);
+                    if ((SDL_GetTicks() / 500) % 2 == 0) {
+                        th_font.draw(ren, th_font.med, Lang::RETRY.th, 0, SCREEN_H / 2 + 80, {255,255,255,255}, true, SCREEN_W);
+                    }
+                } else {
+                    draw_text_centered(ren, Lang::GAME_OVER.en, SCREEN_W, SCREEN_H / 2 - 60, 7, 255, 70, 70);
+                    draw_text_centered(ren, format_score_padded(score), SCREEN_W, SCREEN_H / 2 + 20, 4, 255, 230, 90);
+                    if ((SDL_GetTicks() / 500) % 2 == 0) {
+                        draw_text_centered(ren, Lang::RETRY.en, SCREEN_W, SCREEN_H / 2 + 90, 3, 255, 255, 255);
+                    }
+                }
+            }
+        }
+
+        SDL_RenderPresent(ren);
+    }
+
+    th_font.close();
+    if (bgm_title) Mix_FreeMusic(bgm_title);
+    if (bgm_shipselect) Mix_FreeMusic(bgm_shipselect);
+    for (int i = 0; i < 5; ++i) if (bgm_levels[i]) Mix_FreeMusic(bgm_levels[i]);
+    if (sfx_bullet) Mix_FreeChunk(sfx_bullet);
+    if (sfx_enemy_bullet) Mix_FreeChunk(sfx_enemy_bullet);
+    if (sfx_powerup) Mix_FreeChunk(sfx_powerup);
+    if (sfx_3way) Mix_FreeChunk(sfx_3way);
+    if (sfx_rapid) Mix_FreeChunk(sfx_rapid);
+    for (int i = 0; i < 3; ++i) if (sfx_expl[i]) Mix_FreeChunk(sfx_expl[i]);
+
+    if (tex_layer_far)  SDL_DestroyTexture(tex_layer_far);
+    if (tex_layer_mid)  SDL_DestroyTexture(tex_layer_mid);
+    if (tex_layer_near) SDL_DestroyTexture(tex_layer_near);
+    if (tex_logo)       SDL_DestroyTexture(tex_logo);
+    if (tex_citric)     SDL_DestroyTexture(tex_citric);
+    if (tex_idigicon)   SDL_DestroyTexture(tex_idigicon);
+    if (tex_heart)      SDL_DestroyTexture(tex_heart);
+    if (tex_crate)      SDL_DestroyTexture(tex_crate);
+    for (int i = 0; i < 4; ++i) if (tex_shiptype[i]) SDL_DestroyTexture(tex_shiptype[i]);
+    if (tex_player)     SDL_DestroyTexture(tex_player);
+    if (tex_bullet)       SDL_DestroyTexture(tex_bullet);
+    if (tex_enemy_bullet) SDL_DestroyTexture(tex_enemy_bullet);
+    for (int i = 0; i < 3; ++i) if (tex_enemy[i]) SDL_DestroyTexture(tex_enemy[i]);
+    if (tex_boss1)        SDL_DestroyTexture(tex_boss1);
+    for (int i = 0; i < 4; ++i) if (tex_debris[i]) SDL_DestroyTexture(tex_debris[i]);
+
+    SDL_DestroyRenderer(ren);
+    SDL_DestroyWindow(win);
+    Mix_CloseAudio();
+    TTF_Quit();
+    IMG_Quit();
+    SDL_Quit();
+
+#ifdef __WIIU__
+    WPADShutdown();
+    WHBProcShutdown();
+#endif
+    return 0;
+}
