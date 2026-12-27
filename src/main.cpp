@@ -491,6 +491,13 @@ int main(int argc, char* argv[]) {
     SDL_Texture* tex_balloon = load_sprite(ren, "data/gfx/balloons.bmp", true);
     SDL_Texture* tex_boat    = load_sprite(ren, "data/scenery/boat1.bmp", true);
     SDL_Texture* tex_cloud   = load_sprite(ren, "data/scenery/cloud1.bmp", true);
+    SDL_Texture* tex_erupt[5] = {
+        load_sprite(ren, "data/scenery/eruption1.bmp", true),
+        load_sprite(ren, "data/scenery/eruption2.bmp", true),
+        load_sprite(ren, "data/scenery/eruption3.bmp", true),
+        load_sprite(ren, "data/scenery/eruption4.bmp", true),
+        load_sprite(ren, "data/scenery/eruption5.bmp", true)
+    };
     SDL_Texture* tex_bubble = load_sprite(ren, "data/gfx/bubble.png", true);
     SDL_Texture* tex_laser  = load_sprite(ren, "data/gfx/laser.bmp", true);
     SDL_Texture* tex_exp[6] = {
@@ -553,11 +560,16 @@ int main(int argc, char* argv[]) {
     Mix_Chunk* sfx_rapid        = load_sfx("data/sound/rapid.ogg");
     Mix_Chunk* sfx_pulse        = load_sfx("data/sound/pulse.ogg");
     Mix_Chunk* sfx_1up          = load_sfx("data/sound/fruit.ogg");
-    Mix_Chunk* sfx_expl[3] = {
+    Mix_Chunk* sfx_expl[6] = {
         load_sfx("data/sound/explosion1.ogg"),
         load_sfx("data/sound/explosion2.ogg"),
-        load_sfx("data/sound/explosion3.ogg")
+        load_sfx("data/sound/explosion3.ogg"),
+        load_sfx("data/sound/explosion4.ogg"),
+        load_sfx("data/sound/explosion5.ogg"),
+        load_sfx("data/sound/explosion6.ogg")
     };
+    Mix_Chunk* sfx_enemylaser   = load_sfx("data/sound/enemylaser.ogg");
+    Mix_Chunk* sfx_enemymissile = load_sfx("data/sound/enemymissile.ogg");
 
     std::vector<LevelEvent> levels[5];
     for (int i = 0; i < 5; ++i) {
@@ -959,17 +971,39 @@ int main(int argc, char* argv[]) {
                         if (delay > 0 && delay <= 600) {
                             script_wait_frames += static_cast<float>(delay) * 0.65f;
                         }
-                        if (ev.type_id == 29) {
-                            boss.active = true;
-                            boss.x = SCREEN_W + 60.0f;
-                            boss.y = SCREEN_H * 0.5f - 130.0f;
-                            boss.max_hp = static_cast<int>((40 + current_level * 18) * diff_mult);
-                            boss.hp = boss.max_hp;
-                            boss_warning_timer = 2.4f;
-                            break;
+                        // Verified directly from Platypus2.RWG (_fp2level_commandnumber):
+                        // 24=coins, 25=x2, 26=pods, 27=shield, 28=life, 29=lightning
+                        if (ev.type_id == 24 || ev.type_id == 26 || ev.type_id == 27 || ev.type_id == 28 || ev.type_id == 29) {
+                            float py_spawn = 120.0f + static_cast<float>(std::rand() % (SCREEN_H - 260));
+                            if (ev.p[1] > 20 && ev.p[1] < 460) py_spawn = static_cast<float>(ev.p[1]) * 1.5f;
+                            int pu_kind = (ev.type_id == 27) ? 4 : ((ev.type_id == 29) ? 3 : ((ev.type_id == 26) ? 1 : 2));
+                            powerups.push_back({SCREEN_W + 30.0f, py_spawn, -140.0f, pu_kind, true});
                         }
                         if (ev.type_id == 21 || ev.type_id == 22) {
-                            int kind = std::abs(ev.p[0]) % std::min(8, 4 + current_level);
+                            // Mapped using verified Platypus2.RWG enemy table (offset from domeship/bullet tables):
+                            // Triggers boss when reaching level boss entry IDs from level1..5.dat
+                            int id = ev.p[0];
+                            if (ev.type_id == 22 && (id == 60 || id == 58 || id == 63 || id == 62 || id == 82)) {
+                                boss.active = true;
+                                boss.x = SCREEN_W + 60.0f;
+                                boss.y = SCREEN_H * 0.5f - 130.0f;
+                                boss.phase = 0.0f;
+                                boss.fire_timer = 1.2f;
+                                boss.max_hp = static_cast<int>((42 + current_level * 18) * diff_mult);
+                                boss.hp = boss.max_hp;
+                                boss_warning_timer = 2.4f;
+                                break;
+                            }
+                            int kind = 0;
+                            if (id == 24 || id == 42) kind = 0;       // saucer
+                            else if (id == 25 || id == 43) kind = 3;  // saucerred
+                            else if (id == 26 || id == 44) kind = 4;  // saucer2
+                            else if (id == 27 || id == 47 || id == 48) kind = 1; // bomber
+                            else if (id == 28 || id == 50 || id == 52 || id == 53) kind = 2; // gunship
+                            else if (id == 29 || id == 30 || id == 15 || id == 16) kind = 5; // mine
+                            else if (id == 70 || id == 71 || id == 72 || id == 73) kind = 6; // eyeball
+                            else if (id == 74 || id == 75 || id == 76 || id == 77) kind = 7; // blob
+                            else kind = std::abs(id) % 8;
                             float spawn_y = 70.0f + static_cast<float>(std::rand() % (SCREEN_H - 180));
                             // Real PC level*.dat stores Y in ev.p[1] in 480p coords -> scale x1.5 to 720p
                             if (ev.type_id == 22 && ev.p[1] > 20 && ev.p[1] < 460) {
@@ -1021,19 +1055,52 @@ int main(int argc, char* argv[]) {
                 boss.fire_timer -= dt;
                 if (boss.fire_timer <= 0.0f) {
                     bool enraged = (boss.hp * 2 <= boss.max_hp);
-                    if (enraged) {
-                        bullets.push_back({boss.x, boss.y + 60.0f,  -520.0f * diff_mult, -140.0f, 1, true, true});
-                        bullets.push_back({boss.x, boss.y + 110.0f, -540.0f * diff_mult,  -45.0f, 1, true, true});
-                        bullets.push_back({boss.x, boss.y + 160.0f, -540.0f * diff_mult,   45.0f, 1, true, true});
-                        bullets.push_back({boss.x, boss.y + 210.0f, -520.0f * diff_mult,  140.0f, 1, true, true});
-                        boss.fire_timer = 0.95f / diff_mult;
+                    int btype = current_level % 5;
+                    if (btype == 0) {
+                        // Boss 1: Classic 3-way / 4-way fan burst
+                        int n = enraged ? 4 : 3;
+                        for (int k = 0; k < n; ++k) {
+                            float vy = (k - (n - 1) * 0.5f) * 95.0f * diff_mult;
+                            bullets.push_back({boss.x, boss.y + 85.0f + k * 38.0f, -490.0f * diff_mult, vy, 1, true, true});
+                        }
+                        boss.fire_timer = (enraged ? 0.95f : 1.30f) / diff_mult;
+                        if (sfx_enemy_bullet) Mix_PlayChannel(-1, sfx_enemy_bullet, 0);
+                    } else if (btype == 1) {
+                        // Boss 2: Twin heavy straight cannons + aimed center shot
+                        bullets.push_back({boss.x, boss.y + 60.0f,  -560.0f * diff_mult, 0.0f, 1, true, true});
+                        bullets.push_back({boss.x, boss.y + 180.0f, -560.0f * diff_mult, 0.0f, 1, true, true});
+                        float dx = px - boss.x, dy = py - (boss.y + 120.0f);
+                        float len = std::max(1.0f, std::sqrt(dx * dx + dy * dy));
+                        bullets.push_back({boss.x, boss.y + 120.0f, (dx / len) * 460.0f * diff_mult, (dy / len) * 460.0f * diff_mult, 1, true, true});
+                        boss.fire_timer = (enraged ? 0.85f : 1.25f) / diff_mult;
+                        if (sfx_enemymissile) Mix_PlayChannel(-1, sfx_enemymissile, 0);
+                    } else if (btype == 2) {
+                        // Boss 3: Wide sweeping lava wave
+                        int n = enraged ? 5 : 4;
+                        for (int k = 0; k < n; ++k) {
+                            float ang = (-0.55f + k * (1.10f / (n - 1)));
+                            bullets.push_back({boss.x, boss.y + 120.0f, -std::cos(ang) * 440.0f * diff_mult, std::sin(ang) * 320.0f * diff_mult, 1, true, true});
+                        }
+                        boss.fire_timer = (enraged ? 1.00f : 1.40f) / diff_mult;
+                        if (sfx_enemylaser) Mix_PlayChannel(-1, sfx_enemylaser, 0);
+                    } else if (btype == 3) {
+                        // Boss 4: Balloon bomber vertical rain + horizontal barrage
+                        bullets.push_back({boss.x + 40.0f, boss.y + 150.0f, -260.0f * diff_mult, 220.0f, 1, true, true});
+                        bullets.push_back({boss.x + 120.0f, boss.y + 150.0f, -310.0f * diff_mult, -200.0f, 1, true, true});
+                        bullets.push_back({boss.x, boss.y + 110.0f, -540.0f * diff_mult, 0.0f, 1, true, true});
+                        if (enraged) bullets.push_back({boss.x, boss.y + 170.0f, -580.0f * diff_mult, 60.0f, 1, true, true});
+                        boss.fire_timer = (enraged ? 0.80f : 1.15f) / diff_mult;
+                        if (sfx_enemymissile) Mix_PlayChannel(-1, sfx_enemymissile, 0);
                     } else {
-                        bullets.push_back({boss.x, boss.y + 80.0f,  -460.0f * diff_mult,  -90.0f, 1, true, true});
-                        bullets.push_back({boss.x, boss.y + 130.0f, -480.0f * diff_mult,    0.0f, 1, true, true});
-                        bullets.push_back({boss.x, boss.y + 180.0f, -460.0f * diff_mult,   90.0f, 1, true, true});
-                        boss.fire_timer = 1.35f / diff_mult;
+                        // Boss 5: Fast alien spiral burst
+                        int n = enraged ? 6 : 4;
+                        for (int k = 0; k < n; ++k) {
+                            float ang = boss.phase * 1.4f + k * (3.14159f / n) - 1.57f;
+                            bullets.push_back({boss.x + 20.0f, boss.y + 125.0f, -std::fabs(std::cos(ang)) * 520.0f * diff_mult - 120.0f, std::sin(ang) * 280.0f * diff_mult, 1, true, true});
+                        }
+                        boss.fire_timer = (enraged ? 0.72f : 1.05f) / diff_mult;
+                        if (sfx_enemylaser) Mix_PlayChannel(-1, sfx_enemylaser, 0);
                     }
-                    if (sfx_enemy_bullet) Mix_PlayChannel(-1, sfx_enemy_bullet, 0);
                 }
                 for (auto& b : bullets) {
                     if (!b.active || b.from_enemy) continue;
@@ -1155,7 +1222,7 @@ int main(int argc, char* argv[]) {
                             stage_killed++;
                             explosions.push_back({en.x + ew * 0.5f, en.y + eh * 0.5f, ew * 1.45f, 0.0f, 0.42f});
                             spawn_debris_burst(debris, en.x + ew * 0.5f, en.y + eh * 0.5f, 8);
-                            int s_idx = std::rand() % 3;
+                            int s_idx = std::rand() % 6;
                             if (sfx_expl[s_idx]) Mix_PlayChannel(-1, sfx_expl[s_idx], 0);
                             if ((std::rand() % 100) < 18) {
                                 powerups.push_back({en.x, en.y + 10.0f, -140.0f, 1 + (std::rand() % 4), true});
@@ -1276,6 +1343,14 @@ int main(int argc, char* argv[]) {
             int bx = SCREEN_W - (static_cast<int>(bg_scroll * 0.35f + 220) % (SCREEN_W + 300));
             SDL_Rect br{bx, SCREEN_H - 228, 208, 71};
             SDL_RenderCopy(ren, tex_boat, nullptr, &br);
+        }
+        if (!on_menu && (current_level % 5) == 2) {
+            int ef = static_cast<int>(anim_timer * 0.8f) % 5;
+            if (tex_erupt[ef]) {
+                int ex = SCREEN_W - (static_cast<int>(bg_scroll * 0.25f + 420) % (SCREEN_W + 360));
+                SDL_Rect er{ex, SCREEN_H - 356, 220, 176};
+                SDL_RenderCopy(ren, tex_erupt[ef], nullptr, &er);
+            }
         }
         draw_scrolling_layer(ren, tex_layer_mid,  bg_scroll * 0.65f, SCREEN_H - 300, 220);
         draw_scrolling_layer(ren, tex_layer_near, bg_scroll * 1.15f, SCREEN_H - 120, 128);
@@ -1956,7 +2031,9 @@ int main(int argc, char* argv[]) {
     if (sfx_rapid) Mix_FreeChunk(sfx_rapid);
     if (sfx_pulse) Mix_FreeChunk(sfx_pulse);
     if (sfx_1up) Mix_FreeChunk(sfx_1up);
-    for (int i = 0; i < 3; ++i) if (sfx_expl[i]) Mix_FreeChunk(sfx_expl[i]);
+    for (int i = 0; i < 6; ++i) if (sfx_expl[i]) Mix_FreeChunk(sfx_expl[i]);
+    if (sfx_enemylaser) Mix_FreeChunk(sfx_enemylaser);
+    if (sfx_enemymissile) Mix_FreeChunk(sfx_enemymissile);
 
     if (tex_layer_far)  SDL_DestroyTexture(tex_layer_far);
     if (tex_layer_mid)  SDL_DestroyTexture(tex_layer_mid);
@@ -1978,6 +2055,7 @@ int main(int argc, char* argv[]) {
     if (tex_balloon) SDL_DestroyTexture(tex_balloon);
     if (tex_boat)    SDL_DestroyTexture(tex_boat);
     if (tex_cloud)   SDL_DestroyTexture(tex_cloud);
+    for (int i = 0; i < 5; ++i) if (tex_erupt[i]) SDL_DestroyTexture(tex_erupt[i]);
     if (tex_bubble) SDL_DestroyTexture(tex_bubble);
     if (tex_laser) SDL_DestroyTexture(tex_laser);
     for (int i = 0; i < 6; ++i) if (tex_exp[i]) SDL_DestroyTexture(tex_exp[i]);
