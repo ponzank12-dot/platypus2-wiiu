@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include <SDL.h>
 #include <SDL_ttf.h>
 #include <string>
@@ -21,6 +22,8 @@ namespace Lang {
     inline constexpr UiText MENU_EXIT       = { "ออกเกม", "EXIT" };
 
     // Ship select
+    inline constexpr UiText LEVEL_SELECT_TITLE = { "เลือกด่านเริ่มต้น", "SELECT STARTING LEVEL" };
+    inline constexpr UiText LEVEL_SELECT_HINT  = { "ซ้าย/ขวา/ขึ้น/ลง: เลือกด่าน   A: ถัดไป   B: กลับ", "ARROWS: SELECT LEVEL  A: NEXT  B: BACK" };
     inline constexpr UiText SHIP_TITLE      = { "เลือกแบบอาวุธยาน", "SELECT SHIP CONFIG" };
     inline constexpr UiText SHIP_TYPE[4]    = {
         { "แบบที่ 1: กระสุนคู่",       "TYPE-1: TWIN SHOT" },
@@ -52,10 +55,19 @@ namespace Lang {
     inline constexpr UiText P2_COOP         = { "2 คน (GamePad+Pro)", "2P CO-OP" };
 }
 
+#include <unordered_map>
+
+struct CachedText {
+    SDL_Texture* fg = nullptr;
+    SDL_Texture* sh = nullptr;
+    int w = 0, h = 0;
+};
+
 struct ThaiFont {
     TTF_Font* big = nullptr;
     TTF_Font* med = nullptr;
     TTF_Font* sm  = nullptr;
+    mutable std::unordered_map<std::string, CachedText> cache;
 
     bool loaded() const { return med != nullptr; }
 
@@ -66,7 +78,16 @@ struct ThaiFont {
         sm  = TTF_OpenFont(path.c_str(), 20);
     }
 
+    void clear_cache() const {
+        for (auto& kv : cache) {
+            if (kv.second.fg) SDL_DestroyTexture(kv.second.fg);
+            if (kv.second.sh) SDL_DestroyTexture(kv.second.sh);
+        }
+        cache.clear();
+    }
+
     void close() {
+        clear_cache();
         if (big) { TTF_CloseFont(big); big = nullptr; }
         if (med) { TTF_CloseFont(med); med = nullptr; }
         if (sm)  { TTF_CloseFont(sm);  sm  = nullptr; }
@@ -75,29 +96,38 @@ struct ThaiFont {
     void draw(SDL_Renderer* r, TTF_Font* f, const std::string& utf8,
               int x, int y, SDL_Color col, bool center_x = false, int screen_w = 1280) const {
         if (!f || utf8.empty()) return;
-        SDL_Color shadow{12, 16, 28, 230};
-        SDL_Surface* sh = TTF_RenderUTF8_Blended(f, utf8.c_str(), shadow);
-        SDL_Surface* fg = TTF_RenderUTF8_Blended(f, utf8.c_str(), col);
-        if (!fg) {
-            if (sh) SDL_FreeSurface(sh);
-            return;
-        }
-        int dx = center_x ? (screen_w - fg->w) / 2 : x;
-        if (sh) {
-            SDL_Texture* sht = SDL_CreateTextureFromSurface(r, sh);
-            if (sht) {
-                SDL_Rect dst{dx + 2, y + 2, sh->w, sh->h};
-                SDL_RenderCopy(r, sht, nullptr, &dst);
-                SDL_DestroyTexture(sht);
+        std::string key = std::to_string(reinterpret_cast<uintptr_t>(f)) + "|"
+                        + std::to_string(col.r) + "," + std::to_string(col.g) + "," + std::to_string(col.b) + "|"
+                        + utf8;
+        auto it = cache.find(key);
+        if (it == cache.end()) {
+            if (cache.size() > 64) clear_cache();
+            CachedText ct;
+            SDL_Color shadow{12, 16, 28, 230};
+            SDL_Surface* sh_s = TTF_RenderUTF8_Blended(f, utf8.c_str(), shadow);
+            SDL_Surface* fg_s = TTF_RenderUTF8_Blended(f, utf8.c_str(), col);
+            if (!fg_s) {
+                if (sh_s) SDL_FreeSurface(sh_s);
+                return;
             }
-            SDL_FreeSurface(sh);
+            ct.w = fg_s->w;
+            ct.h = fg_s->h;
+            ct.fg = SDL_CreateTextureFromSurface(r, fg_s);
+            SDL_FreeSurface(fg_s);
+            if (sh_s) {
+                ct.sh = SDL_CreateTextureFromSurface(r, sh_s);
+                SDL_FreeSurface(sh_s);
+            }
+            it = cache.emplace(key, ct).first;
         }
-        SDL_Texture* fgt = SDL_CreateTextureFromSurface(r, fg);
-        if (fgt) {
-            SDL_Rect dst{dx, y, fg->w, fg->h};
-            SDL_RenderCopy(r, fgt, nullptr, &dst);
-            SDL_DestroyTexture(fgt);
+        int dx = center_x ? (screen_w - it->second.w) / 2 : x;
+        if (it->second.sh) {
+            SDL_Rect dst{dx + 2, y + 2, it->second.w, it->second.h};
+            SDL_RenderCopy(r, it->second.sh, nullptr, &dst);
         }
-        SDL_FreeSurface(fg);
+        if (it->second.fg) {
+            SDL_Rect dst{dx, y, it->second.w, it->second.h};
+            SDL_RenderCopy(r, it->second.fg, nullptr, &dst);
+        }
     }
 };
