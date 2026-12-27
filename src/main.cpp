@@ -349,7 +349,7 @@ int main(int argc, char* argv[]) {
     SDL_Texture* tex_heart = load_sprite(ren, "data/interface/heart.png", false);
     SDL_Texture* tex_crate = load_sprite(ren, "data/gfx/crate.bmp", true);
 
-    // Locked to player1.bmp (classic orange/yellow clay ship — no more color flashing)
+    // Locked to player1.bmp (classic orange/yellow clay ship โ€” no more color flashing)
     SDL_Texture* tex_player       = load_sprite(ren, "data/gfx/player1.bmp", true);
     SDL_Texture* tex_bullet       = load_sprite(ren, "data/gfx/bulletfront.bmp", true);
     SDL_Texture* tex_enemy_bullet = load_sprite(ren, "data/enemies/bullet.bmp", true);
@@ -856,11 +856,11 @@ int main(int argc, char* argv[]) {
             if (th_font.loaded()) {
                 th_font.draw(ren, th_font.med, std::string(Lang::SCORE.th) + " " + format_score_padded(score),
                              36, 18, {255, 210, 60, 255});
-                th_font.draw(ren, format_timer(level_elapsed), 0, 18, {255, 255, 255, 255}, true, SCREEN_W);
-                th_font.draw(ren, std::string(Lang::LEVEL.th) + " " + std::to_string(current_level + 1),
+                th_font.draw(ren, th_font.med, format_timer(level_elapsed), 0, 18, {255, 255, 255, 255}, true, SCREEN_W);
+                th_font.draw(ren, th_font.med, std::string(Lang::LEVEL.th) + " " + std::to_string(current_level + 1),
                              SCREEN_W - 140, 18, {255, 255, 255, 255});
-                if (weapon_mode == 1) th_font.draw(ren, Lang::RAPID.th, 360, 20, {90, 240, 255, 255});
-                else if (weapon_mode == 2) th_font.draw(ren, Lang::THREE_WAY.th, 360, 20, {255, 180, 60, 255});
+                if (weapon_mode == 1) th_font.draw(ren, th_font.med, Lang::RAPID.th, 360, 20, {90, 240, 255, 255});
+                else if (weapon_mode == 2) th_font.draw(ren, th_font.med, Lang::THREE_WAY.th, 360, 20, {255, 180, 60, 255});
             } else {
                 draw_text(ren, format_score_padded(score), 36, 22, 4, 255, 195, 50);
                 draw_text_centered(ren, format_timer(level_elapsed), SCREEN_W, 24, 4, 255, 255, 255);
@@ -881,10 +881,10 @@ int main(int argc, char* argv[]) {
             if (state == GameState::GAME_OVER) {
                 if (th_font.loaded()) {
                     th_font.draw(ren, th_font.big, Lang::GAME_OVER.th, 0, SCREEN_H / 2 - 70, {255,70,70,255}, true, SCREEN_W);
-                    th_font.draw(ren, std::string(Lang::SCORE.th) + " " + format_score_padded(score),
+                    th_font.draw(ren, th_font.med, std::string(Lang::SCORE.th) + " " + format_score_padded(score),
                                  0, SCREEN_H / 2 + 12, {255,230,90,255}, true, SCREEN_W);
                     if ((SDL_GetTicks() / 500) % 2 == 0) {
-                        th_font.draw(ren, Lang::RETRY.th, 0, SCREEN_H / 2 + 80, {255,255,255,255}, true, SCREEN_W);
+                        th_font.draw(ren, th_font.med, Lang::RETRY.th, 0, SCREEN_H / 2 + 80, {255,255,255,255}, true, SCREEN_W);
                     }
                 } else {
                     draw_text_centered(ren, Lang::GAME_OVER.en, SCREEN_W, SCREEN_H / 2 - 60, 7, 255, 70, 70);
