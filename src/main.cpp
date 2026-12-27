@@ -947,7 +947,7 @@ int main(int argc, char* argv[]) {
 
             for (auto& en : enemies) {
                 if (!en.active) continue;
-                if (en.hit_flash > 0.0f) en.hit_flash -= dt;
+                if (en.hit_flash > 0.0f) { en.hit_flash -= dt; if (en.hit_flash < 0.0f) en.hit_flash = 0.0f; }
                 en.phase += dt * 3.0f;
                 en.x += en.vx * dt;
                 en.y += std::sin(en.phase) * 70.0f * dt;
@@ -1239,15 +1239,16 @@ int main(int argc, char* argv[]) {
                 SDL_Rect src{0, 0, 60, 35};
                 SDL_Rect dst{static_cast<int>(en.x), static_cast<int>(en.y), 96, 56};
                 if (en.kind == 0) {
-                    int f = static_cast<int>(anim_timer + en.phase) % 5;
+                    // Saucer smooth horizontal spin (5 frames, 60x35)
+                    int f = static_cast<int>(anim_timer * 0.7f + en.phase) % 5;
                     src = {f * 60, 0, 60, 35};
                 } else if (en.kind == 1) {
-                    int f = static_cast<int>(anim_timer + en.phase) % 2;
-                    src = {f * 65, 0, 65, 35};
+                    // Bomber locked to clean frame 0 (no vertical jitter/flicker)
+                    src = {0, 0, 65, 35};
                 } else {
-                    int f = static_cast<int>(anim_timer * 0.5f + en.phase) % 6;
-                    src = {(f % 3) * 106, (f / 3) * 103, 106, 103};
-                    dst = {static_cast<int>(en.x), static_cast<int>(en.y), 112, 106};
+                    // Gunship locked to exact centered frame 0 (no row-cut flicker)
+                    src = {0, 0, 106, 98};
+                    dst = {static_cast<int>(en.x), static_cast<int>(en.y), 112, 104};
                 }
                 if (tex_enemy[en.kind]) {
                     if (en.hit_flash > 0.0f) SDL_SetTextureColorMod(tex_enemy[en.kind], 255, 180, 180);
