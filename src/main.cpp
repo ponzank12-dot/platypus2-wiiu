@@ -478,6 +478,8 @@ int main(int argc, char* argv[]) {
     }
 
     bool music_on = true;
+    bool auto_fire = false;
+    float screen_flash = 0.0f;
     bool coop_mode = false;
     int difficulty = 0; // 0=EASY, 1=NORMAL, 2=HARD
     int start_level_pick = 0;
@@ -622,6 +624,7 @@ int main(int argc, char* argv[]) {
         anim_timer += dt * 10.0f;
         if (shake_timer > 0.0f) { shake_timer -= dt; if (shake_timer <= 0.0f) shake_mag = 0.0f; }
         if (banner_timer > 0.0f) banner_timer -= dt;
+        if (screen_flash > 0.0f) screen_flash -= dt;
         if (boss_warning_timer > 0.0f) boss_warning_timer -= dt;
         if (muzzle_flash_timer > 0.0f) muzzle_flash_timer -= dt;
         if (combo_timer > 0.0f) { combo_timer -= dt; if (combo_timer <= 0.0f) combo_count = 0; }
@@ -722,12 +725,14 @@ int main(int argc, char* argv[]) {
                 reset_game();
             }
         } else if (state == GameState::PAUSED) {
-            if (in.up_pressed)   pause_cursor = (pause_cursor + 2) % 3;
-            if (in.down_pressed) pause_cursor = (pause_cursor + 1) % 3;
+            if (in.up_pressed)   { pause_cursor = (pause_cursor + 3) % 4; if (sfx_move) Mix_PlayChannel(-1, sfx_move, 0); }
+            if (in.down_pressed) { pause_cursor = (pause_cursor + 1) % 4; if (sfx_move) Mix_PlayChannel(-1, sfx_move, 0); }
             if (in.back_pressed) { state = GameState::PLAYING; if (music_on) Mix_VolumeMusic(MIX_MAX_VOLUME); }
             else if (in.ok_pressed) {
+                if (sfx_select) Mix_PlayChannel(-1, sfx_select, 0);
                 if (pause_cursor == 0) { state = GameState::PLAYING; if (music_on) Mix_VolumeMusic(MIX_MAX_VOLUME); }
-                else if (pause_cursor == 1) reset_game();
+                else if (pause_cursor == 1) { auto_fire = !auto_fire; }
+                else if (pause_cursor == 2) reset_game();
                 else { save_high_score(); state = GameState::TITLE; play_music(bgm_title); }
             }
         } else if (state == GameState::VICTORY || state == GameState::GAME_OVER) {
@@ -762,7 +767,7 @@ int main(int argc, char* argv[]) {
                 else if (in.p2_move_y > 0.25f) p2_tilt = 4;
                 else p2_tilt = 2;
                 if (p2_fire_cooldown > 0.0f) p2_fire_cooldown -= dt;
-                if (in.p2_fire && p2_fire_cooldown <= 0.0f) {
+                if ((in.p2_fire || auto_fire) && p2_fire_cooldown <= 0.0f) {
                     bullets.push_back({p2x + 96.0f, p2y + 32.0f, 900.0f, 0.0f, 1, false, true});
                     p2_fire_cooldown = 0.15f;
                     muzzle_flash_timer = 0.06f;
@@ -785,7 +790,7 @@ int main(int argc, char* argv[]) {
                 if (weapon_timer <= 0.0f) weapon_mode = selected_ship_type;
             }
 
-            if (p1_fire && fire_cooldown <= 0.0f) {
+            if ((p1_fire || auto_fire) && fire_cooldown <= 0.0f) {
                 if (weapon_mode == 1) {
                     // TYPE-2: 3-Way Spread
                     bullets.push_back({px + 96.0f, py + 32.0f, 880.0f,   0.0f, 1, false, true});
@@ -913,6 +918,7 @@ int main(int argc, char* argv[]) {
                             score += 1000;
                             next_boss_score = score + 2500;
                             add_shake(0.5f, 12.0f);
+                            screen_flash = 0.35f;
                             add_popup(boss.x + 80.0f, boss.y + 90.0f, "+1000", {255, 235, 80, 255});
                             if (lives < 5) { lives++; if (sfx_1up) Mix_PlayChannel(-1, sfx_1up, 0); banner_text = th_font.loaded() ? "ผ่านด่าน! +1 ชีวิต" : "STAGE CLEAR! +1UP"; banner_timer = 2.2f; }
                             spawn_debris_burst(debris, boss.x + 120.0f, boss.y + 120.0f, 24);
@@ -1424,17 +1430,19 @@ int main(int argc, char* argv[]) {
                 } else {
                     draw_text_centered(ren, Lang::PAUSED.en, SCREEN_W, 180, 6, 255, 225, 90);
                 }
-                const UiText p_items[3] = { Lang::PAUSE_RESUME, Lang::PAUSE_RESTART, Lang::PAUSE_MENU };
-                for (int i = 0; i < 3; ++i) {
-                    int y = 300 + i * 68;
+                const UiText af_lbl = auto_fire ? Lang::ON : Lang::OFF;
+                std::string p_th[4] = { Lang::PAUSE_RESUME.th, std::string(Lang::MENU_AUTO_FIRE.th) + ": " + af_lbl.th, Lang::PAUSE_RESTART.th, Lang::PAUSE_MENU.th };
+                std::string p_en[4] = { Lang::PAUSE_RESUME.en, std::string(Lang::MENU_AUTO_FIRE.en) + ": " + af_lbl.en, Lang::PAUSE_RESTART.en, Lang::PAUSE_MENU.en };
+                for (int i = 0; i < 4; ++i) {
+                    int y = 285 + i * 64;
                     if (i == pause_cursor) {
                         SDL_SetRenderDrawColor(ren, 255, 255, 255, 95);
-                        SDL_Rect bar{SCREEN_W / 2 - 220, y - 6, 440, 48};
+                        SDL_Rect bar{SCREEN_W / 2 - 240, y - 6, 480, 48};
                         SDL_RenderFillRect(ren, &bar);
                     }
                     SDL_Color col = (i == pause_cursor) ? SDL_Color{255,255,255,255} : SDL_Color{255,195,55,255};
-                    if (th_font.loaded()) th_font.draw(ren, th_font.med, p_items[i].th, 0, y, col, true, SCREEN_W);
-                    else draw_text_centered(ren, p_items[i].en, SCREEN_W, y + 6, 3, col.r, col.g, col.b);
+                    if (th_font.loaded()) th_font.draw(ren, th_font.med, p_th[i], 0, y, col, true, SCREEN_W);
+                    else draw_text_centered(ren, p_en[i], SCREEN_W, y + 6, 3, col.r, col.g, col.b);
                 }
             }
             if (state == GameState::VICTORY) {
@@ -1477,6 +1485,13 @@ int main(int argc, char* argv[]) {
             }
         }
 
+        if (screen_flash > 0.0f) {
+            SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
+            Uint8 fa = static_cast<Uint8>(std::min(220.0f, screen_flash * 620.0f));
+            SDL_SetRenderDrawColor(ren, 255, 255, 240, fa);
+            SDL_Rect fr{0, 0, SCREEN_W, SCREEN_H};
+            SDL_RenderFillRect(ren, &fr);
+        }
         SDL_RenderSetViewport(ren, nullptr);
         SDL_RenderPresent(ren);
     }

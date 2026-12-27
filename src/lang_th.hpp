@@ -16,6 +16,7 @@ namespace Lang {
     inline constexpr UiText DIFF_EASY       = { "ง่าย", "EASY" };
     inline constexpr UiText DIFF_NORMAL     = { "ปกติ", "NORMAL" };
     inline constexpr UiText DIFF_HARD       = { "ยาก", "HARD" };
+    inline constexpr UiText MENU_AUTO_FIRE  = { "ยิงออโต้", "AUTO FIRE" };
     inline constexpr UiText MENU_MUSIC      = { "เสียงเพลง", "MUSIC" };
     inline constexpr UiText ON              = { "เปิด", "ON" };
     inline constexpr UiText OFF             = { "ปิด", "OFF" };
