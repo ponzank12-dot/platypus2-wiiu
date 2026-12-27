@@ -409,10 +409,12 @@ int main(int argc, char* argv[]) {
     SDL_Texture* tex_player2      = load_sprite(ren, "data/gfx/player2.bmp", true);
     SDL_Texture* tex_bullet       = load_sprite(ren, "data/gfx/bulletfront.bmp", true);
     SDL_Texture* tex_enemy_bullet = load_sprite(ren, "data/enemies/bullet.bmp", true);
-    SDL_Texture* tex_enemy[3] = {
+    SDL_Texture* tex_balloon = load_sprite(ren, "data/gfx/balloons.bmp", true);
+    SDL_Texture* tex_enemy[4] = {
         load_sprite(ren, "data/enemies/saucer.bmp", true),
         load_sprite(ren, "data/enemies/bomber1.bmp", true),
-        load_sprite(ren, "data/enemies/gunship.bmp", true)
+        load_sprite(ren, "data/enemies/gunship.bmp", true),
+        load_sprite(ren, "data/enemies/saucer_red.bmp", true)
     };
     SDL_Texture* tex_boss[5] = {
         load_sprite(ren, "data/enemies/boss1-1.bmp", true),
@@ -832,7 +834,7 @@ int main(int argc, char* argv[]) {
                             script_wait_frames += static_cast<float>(delay) * 0.65f;
                         }
                         if (ev.type_id == 21 || ev.type_id == 22) {
-                            int kind = std::abs(ev.p[0]) % 3;
+                            int kind = std::abs(ev.p[0]) % (current_level >= 1 ? 4 : 3);
                             float spawn_y = 70.0f + static_cast<float>(std::rand() % (SCREEN_H - 180));
                             if (ev.p[2] > 40 && ev.p[2] < SCREEN_H - 100) spawn_y = static_cast<float>(ev.p[2]);
                             int count = (ev.type_id == 22) ? 2 : 1;
@@ -856,9 +858,9 @@ int main(int argc, char* argv[]) {
 
                 fallback_spawn_timer -= dt;
                 if (fallback_spawn_timer <= 0.0f) {
-                    int kind = std::rand() % 3;
+                    int kind = std::rand() % (current_level >= 1 ? 4 : 3);
                     float spawn_y = 80.0f + (std::rand() % (SCREEN_H - 200));
-                    int hp = (kind == 2) ? 3 : (kind == 1 ? 2 : 1);
+                    int hp = (kind == 2) ? 3 : ((kind == 1 || kind == 3) ? 2 : 1);
                     enemies.push_back({
                         SCREEN_W + 40.0f, spawn_y,
                         (-220.0f - kind * 30.0f) * diff_mult, 0.0f, hp, kind,
@@ -1062,6 +1064,16 @@ int main(int argc, char* argv[]) {
         }
         bool on_menu = (state == GameState::TITLE || state == GameState::SHIP_SELECT);
         draw_sky_and_sea(ren, current_level, on_menu);
+        if (tex_balloon && !on_menu) {
+            int bx1 = SCREEN_W - (static_cast<int>(bg_scroll * 0.22f) % (SCREEN_W + 180));
+            int bx2 = SCREEN_W - (static_cast<int>(bg_scroll * 0.16f + 640) % (SCREEN_W + 180));
+            int by1 = 110 + static_cast<int>(std::sin(anim_timer * 0.2f) * 14.0f);
+            int by2 = 165 + static_cast<int>(std::cos(anim_timer * 0.18f) * 12.0f);
+            SDL_Rect br1{bx1, by1, 96, 46};
+            SDL_Rect br2{bx2, by2, 76, 36};
+            SDL_RenderCopy(ren, tex_balloon, nullptr, &br1);
+            SDL_RenderCopy(ren, tex_balloon, nullptr, &br2);
+        }
         draw_scrolling_layer(ren, tex_layer_far,  bg_scroll * 0.25f, SCREEN_H - 460, 320);
         draw_scrolling_layer(ren, tex_layer_mid,  bg_scroll * 0.65f, SCREEN_H - 300, 220);
         draw_scrolling_layer(ren, tex_layer_near, bg_scroll * 1.15f, SCREEN_H - 120, 128);
@@ -1238,7 +1250,7 @@ int main(int argc, char* argv[]) {
                 if (!en.active) continue;
                 SDL_Rect src{0, 0, 60, 35};
                 SDL_Rect dst{static_cast<int>(en.x), static_cast<int>(en.y), 96, 56};
-                if (en.kind == 0) {
+                if (en.kind == 0 || en.kind == 3) {
                     // Saucer smooth horizontal spin (5 frames, 60x35)
                     int f = static_cast<int>(anim_timer * 0.7f + en.phase) % 5;
                     src = {f * 60, 0, 60, 35};
@@ -1449,7 +1461,8 @@ int main(int argc, char* argv[]) {
     if (tex_player2)    SDL_DestroyTexture(tex_player2);
     if (tex_bullet)       SDL_DestroyTexture(tex_bullet);
     if (tex_enemy_bullet) SDL_DestroyTexture(tex_enemy_bullet);
-    for (int i = 0; i < 3; ++i) if (tex_enemy[i]) SDL_DestroyTexture(tex_enemy[i]);
+    if (tex_balloon) SDL_DestroyTexture(tex_balloon);
+    for (int i = 0; i < 4; ++i) if (tex_enemy[i]) SDL_DestroyTexture(tex_enemy[i]);
     for (int i = 0; i < 5; ++i) if (tex_boss[i]) SDL_DestroyTexture(tex_boss[i]);
     for (int i = 0; i < 4; ++i) if (tex_debris[i]) SDL_DestroyTexture(tex_debris[i]);
 
