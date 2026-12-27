@@ -482,6 +482,7 @@ int main(int argc, char* argv[]) {
     bool music_on = true;
     bool auto_fire = false;
     float screen_flash = 0.0f;
+    float rumble_timer = 0.0f;
     bool coop_mode = false;
     int difficulty = 0; // 0=EASY, 1=NORMAL, 2=HARD
     int start_level_pick = 0;
@@ -601,6 +602,13 @@ int main(int argc, char* argv[]) {
     auto add_shake = [&](float dur, float mag) {
         if (dur > shake_timer) shake_timer = dur;
         if (mag > shake_mag) shake_mag = mag;
+#ifdef __WIIU__
+        if (mag >= 6.0f) {
+            rumble_timer = std::max(rumble_timer, dur * 0.7f);
+            static uint8_t pat[1] = { 0xFF };
+            VPADControlMotor(VPAD_CHAN_0, pat, 8);
+        }
+#endif
     };
     auto add_popup = [&](float x, float y, const std::string& txt, SDL_Color col) {
         popups.push_back({x, y, -58.0f, 0.85f, 0.85f, txt, col, true});
@@ -627,6 +635,12 @@ int main(int argc, char* argv[]) {
         if (shake_timer > 0.0f) { shake_timer -= dt; if (shake_timer <= 0.0f) shake_mag = 0.0f; }
         if (banner_timer > 0.0f) banner_timer -= dt;
         if (screen_flash > 0.0f) screen_flash -= dt;
+        if (rumble_timer > 0.0f) {
+            rumble_timer -= dt;
+#ifdef __WIIU__
+            if (rumble_timer <= 0.0f) VPADStopMotor(VPAD_CHAN_0);
+#endif
+        }
         if (boss_warning_timer > 0.0f) boss_warning_timer -= dt;
         if (muzzle_flash_timer > 0.0f) muzzle_flash_timer -= dt;
         if (combo_timer > 0.0f) { combo_timer -= dt; if (combo_timer <= 0.0f) combo_count = 0; }
@@ -1556,6 +1570,7 @@ int main(int argc, char* argv[]) {
     SDL_Quit();
 
 #ifdef __WIIU__
+    VPADStopMotor(VPAD_CHAN_0);
     WPADShutdown();
     WHBProcShutdown();
 #endif
