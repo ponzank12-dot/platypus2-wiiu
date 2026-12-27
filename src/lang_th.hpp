@@ -53,6 +53,9 @@ namespace Lang {
     inline constexpr UiText START_LEVEL     = { "เริ่มด่าน", "START LV" };
     inline constexpr UiText P1_ONLY         = { "1 คน", "1P" };
     inline constexpr UiText P2_COOP         = { "2 คน (GamePad+Pro)", "2P CO-OP" };
+    inline constexpr UiText SHIELD_ON       = { "ได้เกราะฟองสบู่!", "SHIELD ACTIVE!" };
+    inline constexpr UiText SHIELD_BREAK    = { "เกราะแตก!", "SHIELD BREAK!" };
+    inline constexpr UiText BOSS_PROGRESS   = { "ระยะถึงบอส", "TO BOSS" };
 }
 
 #include <unordered_map>

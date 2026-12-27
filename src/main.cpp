@@ -410,11 +410,17 @@ int main(int argc, char* argv[]) {
     SDL_Texture* tex_bullet       = load_sprite(ren, "data/gfx/bulletfront.bmp", true);
     SDL_Texture* tex_enemy_bullet = load_sprite(ren, "data/enemies/bullet.bmp", true);
     SDL_Texture* tex_balloon = load_sprite(ren, "data/gfx/balloons.bmp", true);
-    SDL_Texture* tex_enemy[4] = {
+    SDL_Texture* tex_bubble = load_sprite(ren, "data/gfx/bubble.png", true);
+    SDL_Texture* tex_laser  = load_sprite(ren, "data/gfx/laser.bmp", true);
+    SDL_Texture* tex_enemy[8] = {
         load_sprite(ren, "data/enemies/saucer.bmp", true),
         load_sprite(ren, "data/enemies/bomber1.bmp", true),
         load_sprite(ren, "data/enemies/gunship.bmp", true),
-        load_sprite(ren, "data/enemies/saucer_red.bmp", true)
+        load_sprite(ren, "data/enemies/saucer_red.bmp", true),
+        load_sprite(ren, "data/enemies/saucer2.png", true),
+        load_sprite(ren, "data/enemies/mine.bmp", true),
+        load_sprite(ren, "data/enemies/eyeball.png", true),
+        load_sprite(ren, "data/enemies/blob.png", true)
     };
     SDL_Texture* tex_boss[5] = {
         load_sprite(ren, "data/enemies/boss1-1.bmp", true),
@@ -498,6 +504,7 @@ int main(int argc, char* argv[]) {
     float p2_fire_cooldown = 0.0f;
     int p2_tilt = 2;
     int lives = 3;
+    bool shield_active = false;
     int score = 0;
     int high_score = 0;
     int pause_cursor = 0;
@@ -563,6 +570,7 @@ int main(int argc, char* argv[]) {
         p2y = SCREEN_H * 0.5f + 60.0f;
         p2_fire_cooldown = 0.0f;
         lives = (difficulty == 0) ? 4 : (difficulty == 1 ? 3 : 2);
+        shield_active = false;
         score = 0;
         next_boss_score = 2500;
         weapon_mode = selected_ship_type;
@@ -834,7 +842,7 @@ int main(int argc, char* argv[]) {
                             script_wait_frames += static_cast<float>(delay) * 0.65f;
                         }
                         if (ev.type_id == 21 || ev.type_id == 22) {
-                            int kind = std::abs(ev.p[0]) % (current_level >= 1 ? 4 : 3);
+                            int kind = std::abs(ev.p[0]) % std::min(8, 4 + current_level);
                             float spawn_y = 70.0f + static_cast<float>(std::rand() % (SCREEN_H - 180));
                             if (ev.p[2] > 40 && ev.p[2] < SCREEN_H - 100) spawn_y = static_cast<float>(ev.p[2]);
                             int count = (ev.type_id == 22) ? 2 : 1;
@@ -858,9 +866,9 @@ int main(int argc, char* argv[]) {
 
                 fallback_spawn_timer -= dt;
                 if (fallback_spawn_timer <= 0.0f) {
-                    int kind = std::rand() % (current_level >= 1 ? 4 : 3);
+                    int kind = std::rand() % std::min(8, 4 + current_level);
                     float spawn_y = 80.0f + (std::rand() % (SCREEN_H - 200));
-                    int hp = (kind == 2) ? 3 : ((kind == 1 || kind == 3) ? 2 : 1);
+                    int hp = (kind == 2 || kind == 4 || kind == 6) ? 3 : ((kind == 1 || kind == 3 || kind == 7) ? 2 : 1);
                     enemies.push_back({
                         SCREEN_W + 40.0f, spawn_y,
                         (-220.0f - kind * 30.0f) * diff_mult, 0.0f, hp, kind,
@@ -934,10 +942,19 @@ int main(int argc, char* argv[]) {
                     (rects_overlap(b.x, b.y, 18, 14, px + 14, py + 12, 74, 44) ||
                      (coop_mode && rects_overlap(b.x, b.y, 18, 14, p2x + 14, p2y + 12, 74, 44)))) {
                     b.active = false;
-                    add_shake(0.32f, 9.0f);
-                    spawn_debris_burst(debris, px + 40.0f, py + 30.0f, 10);
-                    if (sfx_expl[0]) Mix_PlayChannel(-1, sfx_expl[0], 0);
-                    lives--;
+                    if (shield_active) {
+                        shield_active = false;
+                        invuln_timer = 1.2f;
+                        add_shake(0.18f, 6.0f);
+                        if (sfx_move) Mix_PlayChannel(-1, sfx_move, 0);
+                        banner_text = th_font.loaded() ? Lang::SHIELD_BREAK.th : Lang::SHIELD_BREAK.en;
+                        banner_timer = 1.2f;
+                    } else {
+                        add_shake(0.32f, 9.0f);
+                        spawn_debris_burst(debris, px + 40.0f, py + 30.0f, 10);
+                        if (sfx_expl[0]) Mix_PlayChannel(-1, sfx_expl[0], 0);
+                        lives--;
+                    }
                     invuln_timer = 2.0f;
                     if (lives <= 0) {
                         save_high_score();
@@ -992,7 +1009,7 @@ int main(int argc, char* argv[]) {
                             int s_idx = std::rand() % 3;
                             if (sfx_expl[s_idx]) Mix_PlayChannel(-1, sfx_expl[s_idx], 0);
                             if ((std::rand() % 100) < 18) {
-                                powerups.push_back({en.x, en.y + 10.0f, -140.0f, 1 + (std::rand() % 3), true});
+                                powerups.push_back({en.x, en.y + 10.0f, -140.0f, 1 + (std::rand() % 4), true});
                             }
                             break;
                         }
@@ -1021,8 +1038,14 @@ int main(int argc, char* argv[]) {
                 if (pu.x < -60.0f) pu.active = false;
                 if (rects_overlap(pu.x, pu.y, 44, 52, px, py, 102, 74)) {
                     pu.active = false;
-                    weapon_mode = pu.kind;
-                    weapon_timer = 12.0f;
+                    if (pu.kind == 4) {
+                        shield_active = true;
+                        banner_text = th_font.loaded() ? Lang::SHIELD_ON.th : Lang::SHIELD_ON.en;
+                        banner_timer = 1.6f;
+                    } else {
+                        weapon_mode = pu.kind;
+                        weapon_timer = 12.0f;
+                    }
                     score += 250;
                     add_popup(pu.x, pu.y - 10.0f, "+250", {120, 255, 160, 255});
                     if (sfx_powerup) Mix_PlayChannel(-1, sfx_powerup, 0);
@@ -1169,6 +1192,12 @@ int main(int argc, char* argv[]) {
 
                 SDL_RenderCopy(ren, tex_player, &src, &dst);
 
+                if (shield_active && tex_bubble) {
+                    SDL_Rect bsrc{0, 0, 64, 64};
+                    SDL_Rect bdst{static_cast<int>(px) - 10, static_cast<int>(py) - 14, 122, 112};
+                    SDL_SetTextureAlphaMod(tex_bubble, 195);
+                    SDL_RenderCopy(ren, tex_bubble, &bsrc, &bdst);
+                }
                 if (muzzle_flash_timer > 0.0f) {
                     SDL_SetRenderDrawColor(ren, 255, 250, 170, 240);
                     SDL_Rect mf{static_cast<int>(px) + 94, static_cast<int>(py) + 28, 22, 22};
@@ -1236,7 +1265,7 @@ int main(int argc, char* argv[]) {
                     int bw = (b.dmg >= 3) ? 72 : 52;
                     int bh = (b.dmg >= 3) ? 30 : 22;
                     SDL_Rect dst{static_cast<int>(b.x), static_cast<int>(b.y), bw, bh};
-                    if (tex_bullet) SDL_RenderCopy(ren, tex_bullet, &src, &dst);
+                    if (b.dmg >= 3 && tex_laser) { SDL_Rect lsrc{0, 0, 64, 32}; SDL_RenderCopy(ren, tex_laser, &lsrc, &dst); } else if (tex_bullet) SDL_RenderCopy(ren, tex_bullet, &src, &dst);
                 }
             }
 
@@ -1250,17 +1279,24 @@ int main(int argc, char* argv[]) {
                 if (!en.active) continue;
                 SDL_Rect src{0, 0, 60, 35};
                 SDL_Rect dst{static_cast<int>(en.x), static_cast<int>(en.y), 96, 56};
-                if (en.kind == 0 || en.kind == 3) {
-                    // Saucer smooth horizontal spin (5 frames, 60x35)
+                if (en.kind == 0 || en.kind == 3 || en.kind == 4) {
                     int f = static_cast<int>(anim_timer * 0.7f + en.phase) % 5;
                     src = {f * 60, 0, 60, 35};
+                    if (en.kind == 4) dst = {static_cast<int>(en.x), static_cast<int>(en.y), 104, 62};
                 } else if (en.kind == 1) {
-                    // Bomber locked to clean frame 0 (no vertical jitter/flicker)
                     src = {0, 0, 65, 35};
-                } else {
-                    // Gunship locked to exact centered frame 0 (no row-cut flicker)
+                } else if (en.kind == 2) {
                     src = {0, 0, 106, 98};
                     dst = {static_cast<int>(en.x), static_cast<int>(en.y), 112, 104};
+                } else if (en.kind == 5) {
+                    src = {0, 0, 50, 60};
+                    dst = {static_cast<int>(en.x), static_cast<int>(en.y), 58, 70};
+                } else if (en.kind == 6) {
+                    src = {0, 0, 96, 82};
+                    dst = {static_cast<int>(en.x), static_cast<int>(en.y), 92, 78};
+                } else {
+                    src = {0, 0, 64, 60};
+                    dst = {static_cast<int>(en.x), static_cast<int>(en.y), 78, 72};
                 }
                 if (tex_enemy[en.kind]) {
                     if (en.hit_flash > 0.0f) SDL_SetTextureColorMod(tex_enemy[en.kind], 255, 180, 180);
@@ -1357,6 +1393,20 @@ int main(int argc, char* argv[]) {
                 draw_text(ren, format_score_padded(score), 36, 22, 4, 255, 195, 50);
                 draw_text_centered(ren, format_timer(level_elapsed), SCREEN_W, 24, 4, 255, 255, 255);
                 draw_text(ren, "LV:" + std::to_string(current_level + 1), SCREEN_W - 140, 24, 4, 255, 255, 255);
+            }
+
+            if (!boss.active && state == GameState::PLAYING) {
+                int target_s = std::max(1, next_boss_score);
+                int prev_s = std::max(0, next_boss_score - 2500);
+                float prog = std::clamp(static_cast<float>(score - prev_s) / static_cast<float>(target_s - prev_s), 0.0f, 1.0f);
+                SDL_SetRenderDrawColor(ren, 20, 20, 35, 190);
+                SDL_Rect sbg{SCREEN_W - 220, SCREEN_H - 36, 184, 12};
+                SDL_RenderFillRect(ren, &sbg);
+                SDL_SetRenderDrawColor(ren, 255, 205, 65, 255);
+                SDL_Rect sfg{SCREEN_W - 220, SCREEN_H - 36, static_cast<int>(184 * prog), 12};
+                SDL_RenderFillRect(ren, &sfg);
+                if (th_font.loaded()) th_font.draw(ren, th_font.sm, Lang::BOSS_PROGRESS.th, SCREEN_W - 220, SCREEN_H - 64, {255, 235, 160, 255});
+                else draw_text(ren, Lang::BOSS_PROGRESS.en, SCREEN_W - 220, SCREEN_H - 54, 2, 255, 235, 160);
             }
 
             for (int i = 0; i < lives; ++i) {
@@ -1462,7 +1512,9 @@ int main(int argc, char* argv[]) {
     if (tex_bullet)       SDL_DestroyTexture(tex_bullet);
     if (tex_enemy_bullet) SDL_DestroyTexture(tex_enemy_bullet);
     if (tex_balloon) SDL_DestroyTexture(tex_balloon);
-    for (int i = 0; i < 4; ++i) if (tex_enemy[i]) SDL_DestroyTexture(tex_enemy[i]);
+    if (tex_bubble) SDL_DestroyTexture(tex_bubble);
+    if (tex_laser) SDL_DestroyTexture(tex_laser);
+    for (int i = 0; i < 8; ++i) if (tex_enemy[i]) SDL_DestroyTexture(tex_enemy[i]);
     for (int i = 0; i < 5; ++i) if (tex_boss[i]) SDL_DestroyTexture(tex_boss[i]);
     for (int i = 0; i < 4; ++i) if (tex_debris[i]) SDL_DestroyTexture(tex_debris[i]);
 
