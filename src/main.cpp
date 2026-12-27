@@ -669,6 +669,7 @@ int main(int argc, char* argv[]) {
     std::vector<ExplosionAnim> explosions;
     int stage_spawned = 0;
     int stage_killed = 0;
+    int stage_bonus = 0;
     float stage_clear_timer = 0.0f;
     float shake_timer = 0.0f;
     float shake_mag = 0.0f;
@@ -850,8 +851,8 @@ int main(int argc, char* argv[]) {
                 if (bgm_shipselect) play_music(bgm_shipselect);
             }
         } else if (state == GameState::SHIP_SELECT) {
-            if (in.up_pressed)   { selected_ship_type = (selected_ship_type + 3) % 4; if (sfx_move) Mix_PlayChannel(-1, sfx_move, 0); }
-            if (in.down_pressed) { selected_ship_type = (selected_ship_type + 1) % 4; if (sfx_move) Mix_PlayChannel(-1, sfx_move, 0); }
+            if (in.up_pressed || in.left_pressed)    { selected_ship_type = (selected_ship_type + 3) % 4; if (sfx_move) Mix_PlayChannel(-1, sfx_move, 0); }
+            if (in.down_pressed || in.right_pressed) { selected_ship_type = (selected_ship_type + 1) % 4; if (sfx_move) Mix_PlayChannel(-1, sfx_move, 0); }
             if (in.back_pressed) {
                 if (sfx_select) Mix_PlayChannel(-1, sfx_select, 0);
                 state = GameState::LEVEL_SELECT;
@@ -949,7 +950,8 @@ int main(int argc, char* argv[]) {
                 } else if (weapon_mode == 3) {
                     // TYPE-4: Green Crescent Energy Wave (piercing!)
                     bullets.push_back({px + 96.0f, py + 28.0f, 680.0f, 0.0f, 3, false, true, 0, true});
-                    fire_cooldown = 0.24f;
+                    // Exact _fp2player_update (Platypus2.RWG 0x0187f2..0x018846): ship_type==3 && weapon==3 -> 7 frames
+                    fire_cooldown = (selected_ship_type == 3) ? (7.0f / 60.0f) : 0.24f;
                 } else {
                     // TYPE-1: Twin Shot
                     bullets.push_back({px + 96.0f, py + 22.0f, 900.0f, 0.0f, 1, false, true});
@@ -1150,13 +1152,32 @@ int main(int argc, char* argv[]) {
                         spawn_debris_burst(debris, b.x, b.y, 2);
                         if (boss.hp <= 0) {
                             boss.active = false;
-                            int bpts = (current_level == 3) ? 5000 : 2000;
-                            if (b.owner == 1 && coop_mode) p2_score += bpts;
-                            else score += bpts;
+                            int bpts = (current_level == 2) ? 5000 : 2000;
+                            if (b.owner == 1 && coop_mode) {
+                                int prev_s = p2_score;
+                                p2_score += bpts;
+                                if ((p2_score / 100000) > (prev_s / 100000)) { p2_lives++; if (sfx_powerup) Mix_PlayChannel(-1, sfx_powerup, 0); }
+                            } else {
+                                int prev_s = score;
+                                score += bpts;
+                                if ((score / 100000) > (prev_s / 100000)) { lives++; add_popup(px, py - 50.0f, "1UP!", {120, 255, 120, 255}); if (sfx_powerup) Mix_PlayChannel(-1, sfx_powerup, 0); }
+                            }
                             next_boss_score = score + 2500;
                             add_shake(0.5f, 12.0f);
                             screen_flash = 0.35f;
-                            add_popup(boss.x + 80.0f, boss.y + 90.0f, "+1000", {255, 235, 80, 255});
+                            add_popup(boss.x + 80.0f, boss.y + 90.0f, "+" + std::to_string(bpts), {255, 235, 80, 255});
+                            {
+                                int pct_eval = (stage_spawned > 0) ? std::min(100, (stage_killed * 100) / stage_spawned) : 100;
+                                // Exact _fp2level_evaluate (Platypus2.RWG 0x0106d7..0x01079e)
+                                if      (pct_eval >= 100) stage_bonus = 50000;
+                                else if (pct_eval >=  95) stage_bonus = 25000;
+                                else if (pct_eval >=  90) stage_bonus = 10000;
+                                else if (pct_eval >=  75) stage_bonus =  5000;
+                                else if (pct_eval >=  50) stage_bonus =  2000;
+                                else if (pct_eval >=  25) stage_bonus =  1000;
+                                else                      stage_bonus =     0;
+                                score += stage_bonus;
+                            }
                             if (lives < 5) { lives++; if (sfx_1up) Mix_PlayChannel(-1, sfx_1up, 0); banner_text = th_font.loaded() ? "ผ่านด่าน! +1 ชีวิต" : "STAGE CLEAR! +1UP"; banner_timer = 2.2f; }
                             explosions.push_back({boss.x + 120.0f, boss.y + 120.0f, 340.0f, 0.0f, 0.72f});
                             spawn_debris_burst(debris, boss.x + 120.0f, boss.y + 120.0f, 24);
@@ -1203,8 +1224,8 @@ int main(int argc, char* argv[]) {
                             float ey = hit_p1 ? py + 30.0f : p2y + 30.0f;
                             spawn_debris_burst(debris, ex, ey, 10);
                             if (sfx_expl[0]) Mix_PlayChannel(-1, sfx_expl[0], 0);
-                            if (hit_p1) { lives = std::max(0, lives - 1); invuln_timer = 2.0f; }
-                            if (hit_p2) { p2_lives = std::max(0, p2_lives - 1); p2_invuln_timer = 2.0f; }
+                            if (hit_p1) { lives = std::max(0, lives - 1); invuln_timer = 1.5f; weapon_mode = selected_ship_type; weapon_timer = 0.0f; }
+                            if (hit_p2) { p2_lives = std::max(0, p2_lives - 1); p2_invuln_timer = 1.5f; }
                         }
                         if (lives <= 0 && (!coop_mode || p2_lives <= 0)) {
                             save_high_score();
@@ -1255,8 +1276,15 @@ int main(int argc, char* argv[]) {
                             int mult = std::min(4, 1 + (combo_count / 3));
                             int base_pts = (en.kind == 1) ? 500 : ((en.kind == 2) ? 250 : ((en.kind == 0 || en.kind == 3) ? 100 : 200));
                             int pts = base_pts * mult;
-                            if (b.owner == 1 && coop_mode) p2_score += pts;
-                            else score += pts;
+                            if (b.owner == 1 && coop_mode) {
+                                int prev_s = p2_score;
+                                p2_score += pts;
+                                if ((p2_score / 100000) > (prev_s / 100000)) { p2_lives++; if (sfx_powerup) Mix_PlayChannel(-1, sfx_powerup, 0); }
+                            } else {
+                                int prev_s = score;
+                                score += pts;
+                                if ((score / 100000) > (prev_s / 100000)) { lives++; add_popup(px, py - 50.0f, "1UP!", {120, 255, 120, 255}); if (sfx_powerup) Mix_PlayChannel(-1, sfx_powerup, 0); }
+                            }
                             // Avoid Wii U GX2 viewport flicker on every normal enemy kill
                             add_popup(en.x + 12.0f, en.y, "+" + std::to_string(pts), {255, 225, 95, 255});
                             stage_killed++;
@@ -1288,7 +1316,7 @@ int main(int argc, char* argv[]) {
                         spawn_debris_burst(debris, px + 40.0f, py + 30.0f, 10);
                         if (sfx_expl[0]) Mix_PlayChannel(-1, sfx_expl[0], 0);
                         lives--;
-                        invuln_timer = 2.0f;
+                        invuln_timer = 1.5f; weapon_mode = selected_ship_type; weapon_timer = 0.0f;
                     }
                     if (lives <= 0) {
                         save_high_score();
@@ -1584,42 +1612,42 @@ int main(int argc, char* argv[]) {
             }
         } else if (state == GameState::SHIP_SELECT) {
             if (th_font.loaded()) {
-                th_font.draw(ren, th_font.big, Lang::SHIP_TITLE.th, 0, 42, {255, 95, 75, 255}, true, SCREEN_W);
+                th_font.draw(ren, th_font.big, Lang::SHIP_TITLE.th, 0, 26, {255, 95, 75, 255}, true, SCREEN_W);
             } else {
-                draw_text_centered(ren, Lang::SHIP_TITLE.en, SCREEN_W, 50, 5, 255, 95, 75);
+                draw_text_centered(ren, Lang::SHIP_TITLE.en, SCREEN_W, 34, 5, 255, 95, 75);
             }
 
-            // A / W / P badges above the real 640x150 magenta-keyed shiptypeN.png banner
-            const int star_x[3] = { SCREEN_W / 2 - 340, SCREEN_W / 2 + 20, SCREEN_W / 2 + 390 };
+            // A / W / P badges cleanly positioned above the 640x150 shiptypeN.png banner (no overlap)
+            const int star_x[3] = { SCREEN_W / 2 - 300, SCREEN_W / 2, SCREEN_W / 2 + 300 };
             const char* badges[3] = { "A", "W", "P" };
             const SDL_Color bcols[3] = { {110, 145, 255, 255}, {255, 210, 60, 255}, {95, 225, 95, 255} };
             for (int k = 0; k < 3; ++k) {
                 int bx = star_x[k];
-                int by = 148;
+                int by = 128;
                 SDL_SetRenderDrawColor(ren, 20, 20, 30, 210);
-                draw_filled_circle(ren, bx, by, 26);
+                draw_filled_circle(ren, bx, by, 24);
                 SDL_SetRenderDrawColor(ren, bcols[k].r, bcols[k].g, bcols[k].b, 255);
-                draw_filled_circle(ren, bx, by, 22);
-                if (clay_font.loaded()) clay_font.draw(ren, badges[k], bx - 12, by - 17, 1.5f, 30, 35, 50);
+                draw_filled_circle(ren, bx, by, 20);
+                if (clay_font.loaded()) clay_font.draw(ren, badges[k], bx - 11, by - 16, 1.4f, 30, 35, 50);
                 else draw_text(ren, badges[k], bx - 7, by - 10, 3, 25, 30, 45);
             }
 
-            // Render the REAL full-width 640x150 Platypus 2 PC shiptype banner!
+            // Real 640x150 Platypus 2 PC shiptype banner scaled cleanly with exact aspect ratio (930x218)
             if (tex_shiptype[selected_ship_type]) {
-                SDL_Rect st{SCREEN_W / 2 - 580, 152, 1160, 272};
+                SDL_Rect st{SCREEN_W / 2 - 465, 160, 930, 218};
                 SDL_RenderCopy(ren, tex_shiptype[selected_ship_type], nullptr, &st);
             }
 
-            if (clay_font.loaded()) {
-                clay_font.draw(ren, "F-27 \"Platypus\"", 0, 390, 1.7f, 255, 85, 65, true, SCREEN_W);
-            } else if (th_font.loaded()) {
-                th_font.draw(ren, th_font.med, Lang::SHIP_MODEL.th, 0, 386, {255, 100, 75, 255}, true, SCREEN_W);
+            if (th_font.loaded()) {
+                th_font.draw(ren, th_font.med, Lang::SHIP_MODEL.th, 0, 390, {255, 100, 75, 255}, true, SCREEN_W);
+            } else if (clay_font.loaded()) {
+                clay_font.draw(ren, "F-27 \"Platypus\"", 0, 392, 1.6f, 255, 85, 65, true, SCREEN_W);
             } else {
-                draw_text_centered(ren, Lang::SHIP_MODEL.en, SCREEN_W, 390, 3, 255, 100, 75);
+                draw_text_centered(ren, Lang::SHIP_MODEL.en, SCREEN_W, 394, 3, 255, 100, 75);
             }
 
             for (int i = 0; i < 4; ++i) {
-                int y = 442 + i * 52;
+                int y = 446 + i * 54;
                 bool sel = (i == selected_ship_type);
                 if (sel) {
                     SDL_Rect bar{SCREEN_W / 2 - 360, y - 4, 720, 44};
@@ -2034,7 +2062,7 @@ int main(int argc, char* argv[]) {
                     th_font.draw(ren, th_font.big, "สรุปผลด่าน " + std::to_string(current_level + 1), 0, 170, {255, 195, 60, 255}, true, SCREEN_W);
                     th_font.draw(ren, th_font.med, "กำจัดศัตรูได้: " + std::to_string(pct) + "%", 0, 280, {255, 255, 255, 255}, true, SCREEN_W);
                     th_font.draw(ren, th_font.med, "คะแนนรวม: " + format_score_padded(score), 0, 340, {255, 235, 110, 255}, true, SCREEN_W);
-                    th_font.draw(ren, th_font.med, "โบนัสผ่านด่าน: +1 ชีวิต!", 0, 400, {120, 255, 140, 255}, true, SCREEN_W);
+                    th_font.draw(ren, th_font.med, "โบนัสผ่านด่าน: +" + std::to_string(stage_bonus) + " (+1 ชีวิต)", 0, 400, {120, 255, 140, 255}, true, SCREEN_W);
                     th_font.draw(ren, th_font.sm, "กด A เพื่อไปด่าน " + std::to_string(current_level + 2), 0, 495, {255, 240, 190, 255}, true, SCREEN_W);
                 } else if (clay_font.loaded()) {
                     clay_font.draw(ren, "EVALUATION", 0, 180, 1.9f, 255, 195, 60, true, SCREEN_W);
