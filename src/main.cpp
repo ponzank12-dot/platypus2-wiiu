@@ -168,6 +168,7 @@ struct Bullet {
 struct Enemy {
     float x, y, vx, vy;
     int hp;
+    int max_hp = 1;
     int kind;
     float phase;
     float fire_timer;
@@ -455,6 +456,7 @@ int main(int argc, char* argv[]) {
     Mix_Chunk* sfx_powerup      = load_sfx("data/sound/powerup.ogg");
     Mix_Chunk* sfx_3way         = load_sfx("data/sound/3way.ogg");
     Mix_Chunk* sfx_rapid        = load_sfx("data/sound/rapid.ogg");
+    Mix_Chunk* sfx_pulse        = load_sfx("data/sound/pulse.ogg");
     Mix_Chunk* sfx_1up          = load_sfx("data/sound/fruit.ogg");
     Mix_Chunk* sfx_expl[3] = {
         load_sfx("data/sound/explosion1.ogg"),
@@ -771,7 +773,8 @@ int main(int argc, char* argv[]) {
                     bullets.push_back({p2x + 96.0f, p2y + 32.0f, 900.0f, 0.0f, 1, false, true});
                     p2_fire_cooldown = 0.15f;
                     muzzle_flash_timer = 0.06f;
-                if (sfx_bullet) Mix_PlayChannel(-1, sfx_bullet, 0);
+                if (weapon_mode == 3 && sfx_pulse) Mix_PlayChannel(-1, sfx_pulse, 0);
+                else if (sfx_bullet) Mix_PlayChannel(-1, sfx_bullet, 0);
                 }
             }
             if (px < 16.0f) px = 16.0f;
@@ -858,7 +861,7 @@ int main(int argc, char* argv[]) {
                                 enemies.push_back({
                                     SCREEN_W + 40.0f + c * 90.0f,
                                     spawn_y + (c * 34.0f - (count > 1 ? 17.0f : 0.0f)),
-                                    evx, 0.0f, hp, kind,
+                                    evx, 0.0f, hp, hp, kind,
                                     static_cast<float>(std::rand() % 628) / 100.0f,
                                     1.2f + (std::rand() % 180) / 100.0f,
                                     0.0f, true
@@ -876,7 +879,7 @@ int main(int argc, char* argv[]) {
                     int hp = (kind == 2 || kind == 4 || kind == 6) ? 3 : ((kind == 1 || kind == 3 || kind == 7) ? 2 : 1);
                     enemies.push_back({
                         SCREEN_W + 40.0f, spawn_y,
-                        (-220.0f - kind * 30.0f) * diff_mult, 0.0f, hp, kind,
+                        (-220.0f - kind * 30.0f) * diff_mult, 0.0f, hp, hp, kind,
                         static_cast<float>(std::rand() % 628) / 100.0f,
                         1.5f, 0.0f, true
                     });
@@ -925,6 +928,7 @@ int main(int argc, char* argv[]) {
                             if (sfx_expl[2]) Mix_PlayChannel(-1, sfx_expl[2], 0);
                             if (sfx_expl[0]) Mix_PlayChannel(-1, sfx_expl[0], 0);
                             if (current_level >= 4) {
+                                score += 1000;
                                 save_high_score();
                                 state = GameState::VICTORY;
                                 if (bgm_highscore) play_music(bgm_highscore);
@@ -1308,6 +1312,16 @@ int main(int argc, char* argv[]) {
                     if (en.hit_flash > 0.0f) SDL_SetTextureColorMod(tex_enemy[en.kind], 255, 180, 180);
                     else SDL_SetTextureColorMod(tex_enemy[en.kind], 255, 255, 255);
                     SDL_RenderCopy(ren, tex_enemy[en.kind], &src, &dst);
+                    if (en.max_hp >= 2 && en.hp < en.max_hp) {
+                        int bw = dst.w - 16;
+                        int fw = static_cast<int>(static_cast<float>(en.hp) / static_cast<float>(en.max_hp) * bw);
+                        SDL_SetRenderDrawColor(ren, 30, 15, 15, 200);
+                        SDL_Rect hbg{dst.x + 8, dst.y - 8, bw, 5};
+                        SDL_RenderFillRect(ren, &hbg);
+                        SDL_SetRenderDrawColor(ren, 255, 85, 85, 255);
+                        SDL_Rect hfg{dst.x + 8, dst.y - 8, std::max(0, fw), 5};
+                        SDL_RenderFillRect(ren, &hfg);
+                    }
                 }
             }
 
@@ -1509,6 +1523,7 @@ int main(int argc, char* argv[]) {
     if (sfx_powerup) Mix_FreeChunk(sfx_powerup);
     if (sfx_3way) Mix_FreeChunk(sfx_3way);
     if (sfx_rapid) Mix_FreeChunk(sfx_rapid);
+    if (sfx_pulse) Mix_FreeChunk(sfx_pulse);
     if (sfx_1up) Mix_FreeChunk(sfx_1up);
     for (int i = 0; i < 3; ++i) if (sfx_expl[i]) Mix_FreeChunk(sfx_expl[i]);
 
