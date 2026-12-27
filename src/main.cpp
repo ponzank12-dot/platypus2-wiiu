@@ -204,6 +204,7 @@ enum class GameState {
     SHIP_SELECT,
     PLAYING,
     PAUSED,
+    VICTORY,
     GAME_OVER
 };
 
@@ -211,6 +212,9 @@ struct InputState {
     float move_x = 0.0f;
     float move_y = 0.0f;
     bool fire = false;
+    float p2_move_x = 0.0f;
+    float p2_move_y = 0.0f;
+    bool p2_fire = false;
     bool up_pressed = false;
     bool down_pressed = false;
     bool ok_pressed = false;
@@ -261,15 +265,15 @@ static InputState poll_input(PrevButtons& prev) {
         kpad.extensionType == WPAD_EXT_PRO_CONTROLLER) {
         float lx = kpad.pro.leftStick.x;
         float ly = -kpad.pro.leftStick.y;
-        if (std::fabs(lx) > 0.18f) in.move_x = lx;
-        if (std::fabs(ly) > 0.18f) in.move_y = ly;
+        if (std::fabs(lx) > 0.18f) in.p2_move_x = lx;
+        if (std::fabs(ly) > 0.18f) in.p2_move_y = ly;
 
-        if (kpad.pro.hold & WPAD_PRO_BUTTON_LEFT)  in.move_x = -1.0f;
-        if (kpad.pro.hold & WPAD_PRO_BUTTON_RIGHT) in.move_x =  1.0f;
-        if (kpad.pro.hold & WPAD_PRO_BUTTON_UP)    { in.move_y = -1.0f; up_down = true; }
-        if (kpad.pro.hold & WPAD_PRO_BUTTON_DOWN)  { in.move_y =  1.0f; dn_down = true; }
+        if (kpad.pro.hold & WPAD_PRO_BUTTON_LEFT)  in.p2_move_x = -1.0f;
+        if (kpad.pro.hold & WPAD_PRO_BUTTON_RIGHT) in.p2_move_x =  1.0f;
+        if (kpad.pro.hold & WPAD_PRO_BUTTON_UP)    { in.p2_move_y = -1.0f; up_down = true; }
+        if (kpad.pro.hold & WPAD_PRO_BUTTON_DOWN)  { in.p2_move_y =  1.0f; dn_down = true; }
 
-        if (kpad.pro.hold & (WPAD_PRO_BUTTON_A | WPAD_PRO_BUTTON_B | WPAD_PRO_BUTTON_Y | WPAD_PRO_TRIGGER_ZR)) in.fire = true;
+        if (kpad.pro.hold & (WPAD_PRO_BUTTON_A | WPAD_PRO_BUTTON_B | WPAD_PRO_BUTTON_Y | WPAD_PRO_TRIGGER_ZR)) in.p2_fire = true;
         if (kpad.pro.hold & (WPAD_PRO_BUTTON_A | WPAD_PRO_BUTTON_PLUS)) ok_down = true;
         if (kpad.pro.hold & WPAD_PRO_BUTTON_PLUS) ps_down = true;
         if (kpad.pro.hold & WPAD_PRO_BUTTON_B) bk_down = true;
@@ -387,6 +391,7 @@ int main(int argc, char* argv[]) {
     };
 
     SDL_Texture* tex_player       = load_sprite(ren, "data/gfx/player1.bmp", true);
+    SDL_Texture* tex_player2      = load_sprite(ren, "data/gfx/player2.bmp", true);
     SDL_Texture* tex_bullet       = load_sprite(ren, "data/gfx/bulletfront.bmp", true);
     SDL_Texture* tex_enemy_bullet = load_sprite(ren, "data/enemies/bullet.bmp", true);
     SDL_Texture* tex_enemy[3] = {
@@ -411,6 +416,7 @@ int main(int argc, char* argv[]) {
 
     Mix_Music* bgm_title      = load_bgm("music/title.ogg");
     Mix_Music* bgm_shipselect = load_bgm("music/shipselect.ogg");
+    Mix_Music* bgm_highscore  = load_bgm("music/highscore.ogg");
     Mix_Music* bgm_levels[5]  = {
         load_bgm("music/level1.ogg"),
         load_bgm("music/level2.ogg"),
@@ -418,6 +424,8 @@ int main(int argc, char* argv[]) {
         load_bgm("music/level4.ogg"),
         load_bgm("music/level5.ogg")
     };
+    Mix_Chunk* sfx_move         = load_sfx("data/sound/pop.wav");
+    Mix_Chunk* sfx_select       = load_sfx("data/sound/clunk.ogg");
     Mix_Chunk* sfx_bullet       = load_sfx("data/sound/bullet.ogg");
     Mix_Chunk* sfx_enemy_bullet = load_sfx("data/sound/enemybullet.ogg");
     Mix_Chunk* sfx_powerup      = load_sfx("data/sound/powerup.ogg");
@@ -445,8 +453,10 @@ int main(int argc, char* argv[]) {
     }
 
     bool music_on = true;
+    bool coop_mode = false;
     int difficulty = 0; // 0=EASY, 1=NORMAL, 2=HARD
-    int menu_cursor = 0; // 0=START, 1=DIFF, 2=MUSIC, 3=EXIT
+    int start_level_pick = 0;
+    int menu_cursor = 0; // 0=START, 1=PLAYERS, 2=START_LV, 3=DIFF, 4=MUSIC, 5=EXIT
     int selected_ship_type = 0; // 0..3 => TYPE-1..4
 
     auto play_music = [&](Mix_Music* m) {
@@ -465,6 +475,9 @@ int main(int argc, char* argv[]) {
     int next_boss_score = 2500;
 
     float px = 140.0f, py = SCREEN_H * 0.5f - 36.0f;
+    float p2x = 140.0f, p2y = SCREEN_H * 0.5f + 80.0f;
+    float p2_fire_cooldown = 0.0f;
+    int p2_tilt = 2;
     int lives = 3;
     int score = 0;
     int high_score = 0;
@@ -517,7 +530,10 @@ int main(int argc, char* argv[]) {
 
     auto reset_game = [&]() {
         px = 140.0f;
-        py = SCREEN_H * 0.5f - 36.0f;
+        py = SCREEN_H * 0.5f - 60.0f;
+        p2x = 140.0f;
+        p2y = SCREEN_H * 0.5f + 60.0f;
+        p2_fire_cooldown = 0.0f;
         lives = (difficulty == 0) ? 4 : (difficulty == 1 ? 3 : 2);
         score = 0;
         next_boss_score = 2500;
@@ -531,7 +547,7 @@ int main(int argc, char* argv[]) {
         enemies.clear();
         powerups.clear();
         debris.clear();
-        start_level(0);
+        start_level(start_level_pick);
         state = GameState::PLAYING;
     };
 
@@ -566,25 +582,30 @@ int main(int argc, char* argv[]) {
         }
 
         if (state == GameState::TITLE) {
-            if (in.up_pressed)   menu_cursor = (menu_cursor + 3) % 4;
-            if (in.down_pressed) menu_cursor = (menu_cursor + 1) % 4;
+            if (in.up_pressed)   { menu_cursor = (menu_cursor + 5) % 6; if (sfx_move) Mix_PlayChannel(-1, sfx_move, 0); }
+            if (in.down_pressed) { menu_cursor = (menu_cursor + 1) % 6; if (sfx_move) Mix_PlayChannel(-1, sfx_move, 0); }
             if (in.ok_pressed) {
+                if (sfx_select) Mix_PlayChannel(-1, sfx_select, 0);
                 if (menu_cursor == 0) {
                     state = GameState::SHIP_SELECT;
                     if (bgm_shipselect) play_music(bgm_shipselect);
                 } else if (menu_cursor == 1) {
-                    difficulty = (difficulty + 1) % 3;
+                    coop_mode = !coop_mode;
                 } else if (menu_cursor == 2) {
+                    start_level_pick = (start_level_pick + 1) % 5;
+                } else if (menu_cursor == 3) {
+                    difficulty = (difficulty + 1) % 3;
+                } else if (menu_cursor == 4) {
                     music_on = !music_on;
                     Mix_VolumeMusic(music_on ? MIX_MAX_VOLUME : 0);
-                } else if (menu_cursor == 3) {
+                } else if (menu_cursor == 5) {
                     running = false;
                     break;
                 }
             }
         } else if (state == GameState::SHIP_SELECT) {
-            if (in.up_pressed)   selected_ship_type = (selected_ship_type + 3) % 4;
-            if (in.down_pressed) selected_ship_type = (selected_ship_type + 1) % 4;
+            if (in.up_pressed)   { selected_ship_type = (selected_ship_type + 3) % 4; if (sfx_move) Mix_PlayChannel(-1, sfx_move, 0); }
+            if (in.down_pressed) { selected_ship_type = (selected_ship_type + 1) % 4; if (sfx_move) Mix_PlayChannel(-1, sfx_move, 0); }
             if (in.back_pressed) {
                 state = GameState::TITLE;
                 play_music(bgm_title);
@@ -600,7 +621,7 @@ int main(int argc, char* argv[]) {
                 else if (pause_cursor == 1) reset_game();
                 else { save_high_score(); state = GameState::TITLE; play_music(bgm_title); }
             }
-        } else if (state == GameState::GAME_OVER) {
+        } else if (state == GameState::VICTORY || state == GameState::GAME_OVER) {
             if (in.ok_pressed) {
                 state = GameState::TITLE;
                 play_music(bgm_title);
@@ -611,15 +632,40 @@ int main(int argc, char* argv[]) {
             float diff_mult = (difficulty == 0) ? 0.85f : (difficulty == 1 ? 1.0f : 1.3f);
 
             const float speed = 440.0f;
-            px += in.move_x * speed * dt;
-            py += in.move_y * speed * dt;
+            float p1_mx = in.move_x;
+            float p1_my = in.move_y;
+            bool p1_fire = in.fire;
+            if (!coop_mode) {
+                if (std::fabs(in.p2_move_x) > 0.18f) p1_mx = in.p2_move_x;
+                if (std::fabs(in.p2_move_y) > 0.18f) p1_my = in.p2_move_y;
+                p1_fire = p1_fire || in.p2_fire;
+            }
+            px += p1_mx * speed * dt;
+            py += p1_my * speed * dt;
+            if (coop_mode) {
+                p2x += in.p2_move_x * speed * dt;
+                p2y += in.p2_move_y * speed * dt;
+                if (p2x < 16.0f) p2x = 16.0f;
+                if (p2x > SCREEN_W - 120.0f) p2x = SCREEN_W - 120.0f;
+                if (p2y < 16.0f) p2y = 16.0f;
+                if (p2y > SCREEN_H - 90.0f) p2y = SCREEN_H - 90.0f;
+                if (in.p2_move_y < -0.25f) p2_tilt = 0;
+                else if (in.p2_move_y > 0.25f) p2_tilt = 4;
+                else p2_tilt = 2;
+                if (p2_fire_cooldown > 0.0f) p2_fire_cooldown -= dt;
+                if (in.p2_fire && p2_fire_cooldown <= 0.0f) {
+                    bullets.push_back({p2x + 96.0f, p2y + 32.0f, 900.0f, 0.0f, 1, false, true});
+                    p2_fire_cooldown = 0.15f;
+                    if (sfx_bullet) Mix_PlayChannel(-1, sfx_bullet, 0);
+                }
+            }
             if (px < 16.0f) px = 16.0f;
             if (px > SCREEN_W - 120.0f) px = SCREEN_W - 120.0f;
             if (py < 16.0f) py = 16.0f;
             if (py > SCREEN_H - 90.0f) py = SCREEN_H - 90.0f;
 
-            if (in.move_y < -0.25f) player_tilt = 0;
-            else if (in.move_y > 0.25f) player_tilt = 4;
+            if (p1_my < -0.25f) player_tilt = 0;
+            else if (p1_my > 0.25f) player_tilt = 4;
             else player_tilt = 2;
 
             if (invuln_timer > 0.0f) invuln_timer -= dt;
@@ -629,7 +675,7 @@ int main(int argc, char* argv[]) {
                 if (weapon_timer <= 0.0f) weapon_mode = selected_ship_type;
             }
 
-            if (in.fire && fire_cooldown <= 0.0f) {
+            if (p1_fire && fire_cooldown <= 0.0f) {
                 if (weapon_mode == 1) {
                     // TYPE-2: 3-Way Spread
                     bullets.push_back({px + 96.0f, py + 32.0f, 880.0f,   0.0f, 1, false, true});
@@ -748,7 +794,13 @@ int main(int argc, char* argv[]) {
                             spawn_debris_burst(debris, boss.x + 120.0f, boss.y + 120.0f, 24);
                             if (sfx_expl[2]) Mix_PlayChannel(-1, sfx_expl[2], 0);
                             if (sfx_expl[0]) Mix_PlayChannel(-1, sfx_expl[0], 0);
-                            start_level(current_level + 1);
+                            if (current_level >= 4) {
+                                save_high_score();
+                                state = GameState::VICTORY;
+                                if (bgm_highscore) play_music(bgm_highscore);
+                            } else {
+                                start_level(current_level + 1);
+                            }
                             break;
                         }
                     }
@@ -882,21 +934,26 @@ int main(int argc, char* argv[]) {
                                     (difficulty == 1) ? Lang::DIFF_NORMAL : Lang::DIFF_HARD;
             const UiText mus_lbl  = music_on ? Lang::ON : Lang::OFF;
 
-            std::string items_th[4] = {
+            const UiText pl_lbl = coop_mode ? Lang::P2_COOP : Lang::P1_ONLY;
+            std::string items_th[6] = {
                 Lang::MENU_START.th,
+                std::string(Lang::MENU_PLAYERS.th) + ": " + pl_lbl.th,
+                std::string(Lang::START_LEVEL.th) + ": " + std::to_string(start_level_pick + 1),
                 std::string(Lang::MENU_DIFF.th) + ": " + diff_lbl.th,
                 std::string(Lang::MENU_MUSIC.th) + ": " + mus_lbl.th,
                 Lang::MENU_EXIT.th
             };
-            std::string items_en[4] = {
+            std::string items_en[6] = {
                 Lang::MENU_START.en,
+                std::string(Lang::MENU_PLAYERS.en) + ": " + pl_lbl.en,
+                std::string(Lang::START_LEVEL.en) + ": " + std::to_string(start_level_pick + 1),
                 std::string(Lang::MENU_DIFF.en) + ": " + diff_lbl.en,
                 std::string(Lang::MENU_MUSIC.en) + ": " + mus_lbl.en,
                 Lang::MENU_EXIT.en
             };
 
-            for (int i = 0; i < 4; ++i) {
-                int y = 325 + i * 64;
+            for (int i = 0; i < 6; ++i) {
+                int y = 278 + i * 52;
                 bool sel = (i == menu_cursor);
                 if (sel) {
                     SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
@@ -940,6 +997,13 @@ int main(int argc, char* argv[]) {
                 SDL_Rect dst{SCREEN_W / 2 - 110, 148, 120, 98};
                 SDL_RenderCopy(ren, tex_player, &src, &dst);
             }
+            if (coop_mode && state == GameState::PLAYING && tex_player2) {
+                SDL_Rect src2{p2_tilt * 60, 0, 60, 49};
+                SDL_Rect dst2{static_cast<int>(p2x), static_cast<int>(p2y), 102, 83};
+                SDL_RenderCopy(ren, tex_player2, &src2, &dst2);
+                draw_text(ren, "P1", static_cast<int>(px) + 34, static_cast<int>(py) - 20, 2, 255, 220, 80);
+                draw_text(ren, "P2", static_cast<int>(p2x) + 34, static_cast<int>(p2y) - 20, 2, 255, 130, 170);
+            }
             if (tex_shiptype[selected_ship_type]) {
                 SDL_Rect st{SCREEN_W / 2 + 24, 152, 92, 92};
                 SDL_RenderCopy(ren, tex_shiptype[selected_ship_type], nullptr, &st);
@@ -973,6 +1037,13 @@ int main(int argc, char* argv[]) {
                 SDL_Rect src{player_tilt * 60, 0, 60, 49};
                 SDL_Rect dst{static_cast<int>(px), static_cast<int>(py), 102, 83};
                 SDL_RenderCopy(ren, tex_player, &src, &dst);
+            }
+            if (coop_mode && state == GameState::PLAYING && tex_player2) {
+                SDL_Rect src2{p2_tilt * 60, 0, 60, 49};
+                SDL_Rect dst2{static_cast<int>(p2x), static_cast<int>(p2y), 102, 83};
+                SDL_RenderCopy(ren, tex_player2, &src2, &dst2);
+                draw_text(ren, "P1", static_cast<int>(px) + 34, static_cast<int>(py) - 20, 2, 255, 220, 80);
+                draw_text(ren, "P2", static_cast<int>(p2x) + 34, static_cast<int>(p2y) - 20, 2, 255, 130, 170);
             }
 
             for (const auto& b : bullets) {
@@ -1104,6 +1175,28 @@ int main(int argc, char* argv[]) {
                     else draw_text_centered(ren, p_items[i].en, SCREEN_W, y + 6, 3, col.r, col.g, col.b);
                 }
             }
+            if (state == GameState::VICTORY) {
+                SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
+                SDL_SetRenderDrawColor(ren, 12, 22, 48, 175);
+                SDL_Rect dim{0, 0, SCREEN_W, SCREEN_H};
+                SDL_RenderFillRect(ren, &dim);
+                if (th_font.loaded()) {
+                    th_font.draw(ren, th_font.big, Lang::VICTORY.th, 0, SCREEN_H / 2 - 90, {120,255,140,255}, true, SCREEN_W);
+                    th_font.draw(ren, th_font.med, std::string(Lang::SCORE.th) + " " + format_score_padded(score),
+                                 0, SCREEN_H / 2 - 4, {255,230,90,255}, true, SCREEN_W);
+                    th_font.draw(ren, th_font.med, std::string(Lang::HIGH_SCORE.th) + " " + format_score_padded(high_score),
+                                 0, SCREEN_H / 2 + 44, {160,235,255,255}, true, SCREEN_W);
+                    if ((SDL_GetTicks() / 500) % 2 == 0) {
+                        th_font.draw(ren, th_font.med, Lang::VICTORY_HINT.th, 0, SCREEN_H / 2 + 110, {255,255,255,255}, true, SCREEN_W);
+                    }
+                } else {
+                    draw_text_centered(ren, Lang::VICTORY.en, SCREEN_W, SCREEN_H / 2 - 70, 7, 120, 255, 140);
+                    draw_text_centered(ren, format_score_padded(score), SCREEN_W, SCREEN_H / 2 + 16, 4, 255, 230, 90);
+                    if ((SDL_GetTicks() / 500) % 2 == 0) {
+                        draw_text_centered(ren, Lang::VICTORY_HINT.en, SCREEN_W, SCREEN_H / 2 + 90, 3, 255, 255, 255);
+                    }
+                }
+            }
             if (state == GameState::GAME_OVER) {
                 if (th_font.loaded()) {
                     th_font.draw(ren, th_font.big, Lang::GAME_OVER.th, 0, SCREEN_H / 2 - 70, {255,70,70,255}, true, SCREEN_W);
@@ -1128,7 +1221,10 @@ int main(int argc, char* argv[]) {
     th_font.close();
     if (bgm_title) Mix_FreeMusic(bgm_title);
     if (bgm_shipselect) Mix_FreeMusic(bgm_shipselect);
+    if (bgm_highscore) Mix_FreeMusic(bgm_highscore);
     for (int i = 0; i < 5; ++i) if (bgm_levels[i]) Mix_FreeMusic(bgm_levels[i]);
+    if (sfx_move) Mix_FreeChunk(sfx_move);
+    if (sfx_select) Mix_FreeChunk(sfx_select);
     if (sfx_bullet) Mix_FreeChunk(sfx_bullet);
     if (sfx_enemy_bullet) Mix_FreeChunk(sfx_enemy_bullet);
     if (sfx_powerup) Mix_FreeChunk(sfx_powerup);
@@ -1146,6 +1242,7 @@ int main(int argc, char* argv[]) {
     if (tex_crate)      SDL_DestroyTexture(tex_crate);
     for (int i = 0; i < 4; ++i) if (tex_shiptype[i]) SDL_DestroyTexture(tex_shiptype[i]);
     if (tex_player)     SDL_DestroyTexture(tex_player);
+    if (tex_player2)    SDL_DestroyTexture(tex_player2);
     if (tex_bullet)       SDL_DestroyTexture(tex_bullet);
     if (tex_enemy_bullet) SDL_DestroyTexture(tex_enemy_bullet);
     for (int i = 0; i < 3; ++i) if (tex_enemy[i]) SDL_DestroyTexture(tex_enemy[i]);

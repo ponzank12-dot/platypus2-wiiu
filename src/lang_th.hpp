@@ -44,6 +44,12 @@ namespace Lang {
     inline constexpr UiText PAUSE_RESTART   = { "เริ่มใหม่", "RESTART" };
     inline constexpr UiText PAUSE_MENU      = { "กลับหน้าเมนู", "MAIN MENU" };
     inline constexpr UiText HIGH_SCORE      = { "สถิติสูงสุด", "HIGH SCORE" };
+    inline constexpr UiText VICTORY         = { "ชนะครบ 5 ด่าน!", "VICTORY!" };
+    inline constexpr UiText VICTORY_HINT    = { "กด A หรือ + เพื่อกลับหน้าเมนู", "PRESS A OR + FOR MENU" };
+    inline constexpr UiText MENU_PLAYERS    = { "ผู้เล่น", "PLAYERS" };
+    inline constexpr UiText START_LEVEL     = { "เริ่มด่าน", "START LV" };
+    inline constexpr UiText P1_ONLY         = { "1 คน", "1P" };
+    inline constexpr UiText P2_COOP         = { "2 คน (GamePad+Pro)", "2P CO-OP" };
 }
 
 struct ThaiFont {
