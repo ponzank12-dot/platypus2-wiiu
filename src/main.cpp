@@ -104,12 +104,14 @@ static Mix_Music* load_bgm(const std::string& rel) {
 
 static void draw_sky_and_sea(SDL_Renderer* r, int level_idx, bool menu_night = false) {
     const int sky_h = SCREEN_H - 190;
-    const Uint8 top_r[5] = { 92,  70, 120,  40,  30};
-    const Uint8 top_g[5] = { 68, 120,  55,  50,  22};
-    const Uint8 top_b[5] = {240, 210, 170, 150,  85};
-    const Uint8 bot_r[5] = {125, 165, 240, 120,  90};
-    const Uint8 bot_g[5] = {215, 230, 185, 165, 120};
-    const Uint8 bot_b[5] = {252, 240, 140, 210, 180};
+    // Matched directly to the full 82-min Platypus 2 PC walkthrough video (Areas 1-5)
+    // A1: Arctic blue-purple | A2: Desert sky | A3: Red volcano/Saturn | A4: City blue | A5: Alien purple cavern
+    const Uint8 top_r[5] = { 78,  62, 168,  48, 108};
+    const Uint8 top_g[5] = { 64,  96,  62,  82,  26};
+    const Uint8 top_b[5] = {232, 218,  44, 210, 158};
+    const Uint8 bot_r[5] = { 82, 142, 242, 108, 188};
+    const Uint8 bot_g[5] = {198, 196, 138, 192,  62};
+    const Uint8 bot_b[5] = {248, 242,  76, 240, 218};
 
     Uint8 tr = menu_night ? 46  : top_r[level_idx % 5];
     Uint8 tg = menu_night ? 24  : top_g[level_idx % 5];
@@ -127,11 +129,18 @@ static void draw_sky_and_sea(SDL_Renderer* r, int level_idx, bool menu_night = f
         SDL_Rect band{0, y, SCREEN_W, 8};
         SDL_RenderFillRect(r, &band);
     }
+    const Uint8 sea_tr[5] = { 34, 118, 178,  38,  84};
+    const Uint8 sea_tg[5] = { 86,  86,  24,  78,  18};
+    const Uint8 sea_tb[5] = {182,  46,  22, 148, 118};
+    const Uint8 sea_br[5] = { 12,  72, 112,  22,  46};
+    const Uint8 sea_bg[5] = { 38,  48,   8,  46,   8};
+    const Uint8 sea_bb[5] = {118,  22,  10,  92,  72};
+    int si = menu_night ? 0 : (level_idx % 5);
     for (int y = sky_h; y < SCREEN_H; y += 8) {
         float t = static_cast<float>(y - sky_h) / 190.0f;
-        Uint8 cr = static_cast<Uint8>(36 * (1.0f - t) + 12 * t);
-        Uint8 cg = static_cast<Uint8>(92 * (1.0f - t) + 38 * t);
-        Uint8 cb = static_cast<Uint8>(185 * (1.0f - t) + 118 * t);
+        Uint8 cr = static_cast<Uint8>(sea_tr[si] * (1.0f - t) + sea_br[si] * t);
+        Uint8 cg = static_cast<Uint8>(sea_tg[si] * (1.0f - t) + sea_bg[si] * t);
+        Uint8 cb = static_cast<Uint8>(sea_tb[si] * (1.0f - t) + sea_bb[si] * t);
         SDL_SetRenderDrawColor(r, cr, cg, cb, 255);
         SDL_Rect band{0, y, SCREEN_W, 8};
         SDL_RenderFillRect(r, &band);
@@ -164,6 +173,17 @@ struct Bullet {
     int dmg;
     bool from_enemy;
     bool active;
+    int owner = 0; // 0 = P1, 1 = P2
+    bool piercing = false;
+};
+
+struct HitSpark {
+    float x, y, life;
+};
+
+struct ExplosionAnim {
+    float x, y, size;
+    float timer, dur;
 };
 
 struct Enemy {
@@ -214,6 +234,7 @@ enum class GameState {
     SHIP_SELECT,
     PLAYING,
     PAUSED,
+    STAGE_CLEAR,
     VICTORY,
     GAME_OVER
 };
@@ -468,8 +489,18 @@ int main(int argc, char* argv[]) {
     SDL_Texture* tex_bullet       = load_sprite(ren, "data/gfx/bulletfront.bmp", true);
     SDL_Texture* tex_enemy_bullet = load_sprite(ren, "data/enemies/bullet.bmp", true);
     SDL_Texture* tex_balloon = load_sprite(ren, "data/gfx/balloons.bmp", true);
+    SDL_Texture* tex_boat    = load_sprite(ren, "data/scenery/boat1.bmp", true);
+    SDL_Texture* tex_cloud   = load_sprite(ren, "data/scenery/cloud1.bmp", true);
     SDL_Texture* tex_bubble = load_sprite(ren, "data/gfx/bubble.png", true);
     SDL_Texture* tex_laser  = load_sprite(ren, "data/gfx/laser.bmp", true);
+    SDL_Texture* tex_exp[6] = {
+        load_sprite(ren, "data/gfx/explosion_big1.bmp", true),
+        load_sprite(ren, "data/gfx/explosion_big2.bmp", true),
+        load_sprite(ren, "data/gfx/explosion_big3.bmp", true),
+        load_sprite(ren, "data/gfx/explosion_big4.bmp", true),
+        load_sprite(ren, "data/gfx/explosion_big5.bmp", true),
+        load_sprite(ren, "data/gfx/explosion_big6.bmp", true)
+    };
     SDL_Texture* tex_enemy[8] = {
         load_sprite(ren, "data/enemies/saucer.bmp", true),
         load_sprite(ren, "data/enemies/bomber1.bmp", true),
@@ -487,6 +518,13 @@ int main(int argc, char* argv[]) {
         load_sprite(ren, "data/enemies/boss4.bmp", true),
         load_sprite(ren, "data/enemies/boss5head.bmp", true)
     };
+    SDL_Texture* tex_boss2_body   = load_sprite(ren, "data/enemies/boss2-body1.bmp", true);
+    SDL_Texture* tex_boss2_tail   = load_sprite(ren, "data/enemies/boss2-tail1.bmp", true);
+    SDL_Texture* tex_boss3_base   = load_sprite(ren, "data/enemies/boss3-base1.bmp", true);
+    SDL_Texture* tex_boss4_bln    = load_sprite(ren, "data/enemies/boss4balloon.bmp", true);
+    SDL_Texture* tex_boss5_hurt   = load_sprite(ren, "data/enemies/boss5headhurt.bmp", true);
+    SDL_Texture* tex_boss5_body   = load_sprite(ren, "data/enemies/boss5body.bmp", true);
+    SDL_Texture* tex_boss5_tail   = load_sprite(ren, "data/enemies/boss5tail.bmp", true);
 
     SDL_Texture* tex_debris[4] = {
         load_sprite(ren, "data/gfx/debris1-1.png", true),
@@ -564,10 +602,13 @@ int main(int argc, char* argv[]) {
     float px = 140.0f, py = SCREEN_H * 0.5f - 36.0f;
     float p2x = 140.0f, p2y = SCREEN_H * 0.5f + 80.0f;
     float p2_fire_cooldown = 0.0f;
+    float p2_invuln_timer = 0.0f;
     int p2_tilt = 2;
     int lives = 3;
     bool shield_active = false;
     int score = 0;
+    int p2_score = 0;
+    int p2_lives = 3;
     int high_score = 0;
     int pause_cursor = 0;
     {
@@ -596,6 +637,11 @@ int main(int argc, char* argv[]) {
     std::vector<PowerUp> powerups;
     std::vector<DebrisParticle> debris;
     std::vector<FloatingText> popups;
+    std::vector<HitSpark> sparks;
+    std::vector<ExplosionAnim> explosions;
+    int stage_spawned = 0;
+    int stage_killed = 0;
+    float stage_clear_timer = 0.0f;
     float shake_timer = 0.0f;
     float shake_mag = 0.0f;
     float banner_timer = 0.0f;
@@ -621,6 +667,8 @@ int main(int argc, char* argv[]) {
         script_idx = 0;
         script_wait_frames = 30.0f;
         level_elapsed = 0.0f;
+        stage_spawned = 0;
+        stage_killed = 0;
         load_level_bg(current_level);
         play_music(bgm_levels[current_level]);
         banner_text = th_font.loaded()
@@ -635,9 +683,12 @@ int main(int argc, char* argv[]) {
         p2x = 140.0f;
         p2y = SCREEN_H * 0.5f + 60.0f;
         p2_fire_cooldown = 0.0f;
+        p2_invuln_timer = 1.5f;
         lives = (difficulty == 0) ? 4 : (difficulty == 1 ? 3 : 2);
         shield_active = false;
         score = 0;
+        p2_score = 0;
+        p2_lives = lives;
         next_boss_score = 2500;
         weapon_mode = selected_ship_type;
         weapon_timer = 0.0f;
@@ -650,6 +701,10 @@ int main(int argc, char* argv[]) {
         powerups.clear();
         debris.clear();
         popups.clear();
+        sparks.clear();
+        explosions.clear();
+        stage_spawned = 0;
+        stage_killed = 0;
         shake_timer = 0.0f;
         banner_timer = 0.0f;
         boss_warning_timer = 0.0f;
@@ -779,6 +834,13 @@ int main(int argc, char* argv[]) {
                 else if (pause_cursor == 2) reset_game();
                 else { save_high_score(); state = GameState::TITLE; play_music(bgm_title); }
             }
+        } else if (state == GameState::STAGE_CLEAR) {
+            stage_clear_timer += dt;
+            if (in.ok_pressed || stage_clear_timer >= 5.0f) {
+                if (sfx_select) Mix_PlayChannel(-1, sfx_select, 0);
+                start_level(current_level + 1);
+                state = GameState::PLAYING;
+            }
         } else if (state == GameState::VICTORY || state == GameState::GAME_OVER) {
             if (in.ok_pressed) {
                 state = GameState::TITLE;
@@ -812,7 +874,8 @@ int main(int argc, char* argv[]) {
                 else p2_tilt = 2;
                 if (p2_fire_cooldown > 0.0f) p2_fire_cooldown -= dt;
                 if ((in.p2_fire || auto_fire) && p2_fire_cooldown <= 0.0f) {
-                    bullets.push_back({p2x + 96.0f, p2y + 32.0f, 900.0f, 0.0f, 1, false, true});
+                    bullets.push_back({p2x + 96.0f, p2y + 22.0f, 900.0f, 0.0f, 1, false, true, 1, false});
+                    bullets.push_back({p2x + 96.0f, p2y + 42.0f, 900.0f, 0.0f, 1, false, true, 1, false});
                     p2_fire_cooldown = 0.15f;
                     muzzle_flash_timer = 0.06f;
                 if (weapon_mode == 3 && sfx_pulse) Mix_PlayChannel(-1, sfx_pulse, 0);
@@ -829,6 +892,7 @@ int main(int argc, char* argv[]) {
             else player_tilt = 2;
 
             if (invuln_timer > 0.0f) invuln_timer -= dt;
+            if (p2_invuln_timer > 0.0f) p2_invuln_timer -= dt;
             if (fire_cooldown > 0.0f) fire_cooldown -= dt;
             if (weapon_timer > 0.0f) {
                 weapon_timer -= dt;
@@ -847,8 +911,8 @@ int main(int argc, char* argv[]) {
                     bullets.push_back({px + 96.0f, py + 32.0f, 940.0f, 0.0f, 1, false, true});
                     fire_cooldown = 0.075f;
                 } else if (weapon_mode == 3) {
-                    // TYPE-4: Heavy Pulse
-                    bullets.push_back({px + 96.0f, py + 28.0f, 760.0f, 0.0f, 3, false, true});
+                    // TYPE-4: Green Crescent Energy Wave (piercing!)
+                    bullets.push_back({px + 96.0f, py + 28.0f, 680.0f, 0.0f, 3, false, true, 0, true});
                     fire_cooldown = 0.24f;
                 } else {
                     // TYPE-1: Twin Shot
@@ -895,15 +959,30 @@ int main(int argc, char* argv[]) {
                         if (delay > 0 && delay <= 600) {
                             script_wait_frames += static_cast<float>(delay) * 0.65f;
                         }
+                        if (ev.type_id == 29) {
+                            boss.active = true;
+                            boss.x = SCREEN_W + 60.0f;
+                            boss.y = SCREEN_H * 0.5f - 130.0f;
+                            boss.max_hp = static_cast<int>((40 + current_level * 18) * diff_mult);
+                            boss.hp = boss.max_hp;
+                            boss_warning_timer = 2.4f;
+                            break;
+                        }
                         if (ev.type_id == 21 || ev.type_id == 22) {
                             int kind = std::abs(ev.p[0]) % std::min(8, 4 + current_level);
                             float spawn_y = 70.0f + static_cast<float>(std::rand() % (SCREEN_H - 180));
-                            if (ev.p[2] > 40 && ev.p[2] < SCREEN_H - 100) spawn_y = static_cast<float>(ev.p[2]);
+                            // Real PC level*.dat stores Y in ev.p[1] in 480p coords -> scale x1.5 to 720p
+                            if (ev.type_id == 22 && ev.p[1] > 20 && ev.p[1] < 460) {
+                                spawn_y = static_cast<float>(ev.p[1]) * 1.5f;
+                            } else if (ev.p[2] > 40 && ev.p[2] < SCREEN_H - 100) {
+                                spawn_y = static_cast<float>(ev.p[2]);
+                            }
                             int count = (ev.type_id == 22) ? 2 : 1;
                             for (int c = 0; c < count; ++c) {
                                 int hp = static_cast<int>(((kind == 2) ? 3 : (kind == 1 ? 2 : 1)) * diff_mult);
                                 if (hp < 1) hp = 1;
                                 float evx = (-210.0f - (kind * 35.0f) - (current_level * 15.0f)) * diff_mult;
+                                stage_spawned++;
                                 enemies.push_back({
                                     SCREEN_W + 40.0f + c * 90.0f,
                                     spawn_y + (c * 34.0f - (count > 1 ? 17.0f : 0.0f)),
@@ -923,6 +1002,7 @@ int main(int argc, char* argv[]) {
                     int kind = std::rand() % std::min(8, 4 + current_level);
                     float spawn_y = 80.0f + (std::rand() % (SCREEN_H - 200));
                     int hp = (kind == 2 || kind == 4 || kind == 6) ? 3 : ((kind == 1 || kind == 3 || kind == 7) ? 2 : 1);
+                    stage_spawned++;
                     enemies.push_back({
                         SCREEN_W + 40.0f, spawn_y,
                         (-220.0f - kind * 30.0f) * diff_mult, 0.0f, hp, hp, kind,
@@ -958,18 +1038,21 @@ int main(int argc, char* argv[]) {
                 for (auto& b : bullets) {
                     if (!b.active || b.from_enemy) continue;
                     if (rects_overlap(b.x, b.y, 44, 18, boss.x + 20, boss.y + 20, 210, 230)) {
-                        b.active = false;
+                        if (!b.piercing) b.active = false;
                         boss.hp -= b.dmg;
                         boss.hit_flash = 0.08f;
+                        sparks.push_back({b.x, b.y, 0.14f});
                         spawn_debris_burst(debris, b.x, b.y, 2);
                         if (boss.hp <= 0) {
                             boss.active = false;
-                            score += 1000;
+                            if (b.owner == 1 && coop_mode) p2_score += 1000;
+                            else score += 1000;
                             next_boss_score = score + 2500;
                             add_shake(0.5f, 12.0f);
                             screen_flash = 0.35f;
                             add_popup(boss.x + 80.0f, boss.y + 90.0f, "+1000", {255, 235, 80, 255});
                             if (lives < 5) { lives++; if (sfx_1up) Mix_PlayChannel(-1, sfx_1up, 0); banner_text = th_font.loaded() ? "ผ่านด่าน! +1 ชีวิต" : "STAGE CLEAR! +1UP"; banner_timer = 2.2f; }
+                            explosions.push_back({boss.x + 120.0f, boss.y + 120.0f, 340.0f, 0.0f, 0.72f});
                             spawn_debris_burst(debris, boss.x + 120.0f, boss.y + 120.0f, 24);
                             if (sfx_expl[2]) Mix_PlayChannel(-1, sfx_expl[2], 0);
                             if (sfx_expl[0]) Mix_PlayChannel(-1, sfx_expl[0], 0);
@@ -979,7 +1062,8 @@ int main(int argc, char* argv[]) {
                                 state = GameState::VICTORY;
                                 if (bgm_highscore) play_music(bgm_highscore);
                             } else {
-                                start_level(current_level + 1);
+                                stage_clear_timer = 0.0f;
+                                state = GameState::STAGE_CLEAR;
                             }
                             break;
                         }
@@ -994,28 +1078,33 @@ int main(int argc, char* argv[]) {
                 if (b.x > SCREEN_W + 50.0f || b.x < -50.0f || b.y < -50.0f || b.y > SCREEN_H + 50.0f) {
                     b.active = false;
                 }
-                if (b.from_enemy && invuln_timer <= 0.0f &&
-                    (rects_overlap(b.x, b.y, 18, 14, px + 14, py + 12, 74, 44) ||
-                     (coop_mode && rects_overlap(b.x, b.y, 18, 14, p2x + 14, p2y + 12, 74, 44)))) {
-                    b.active = false;
-                    if (shield_active) {
-                        shield_active = false;
-                        invuln_timer = 1.2f;
-                        add_shake(0.18f, 6.0f);
-                        if (sfx_move) Mix_PlayChannel(-1, sfx_move, 0);
-                        banner_text = th_font.loaded() ? Lang::SHIELD_BREAK.th : Lang::SHIELD_BREAK.en;
-                        banner_timer = 1.2f;
-                    } else {
-                        add_shake(0.32f, 9.0f);
-                        spawn_debris_burst(debris, px + 40.0f, py + 30.0f, 10);
-                        if (sfx_expl[0]) Mix_PlayChannel(-1, sfx_expl[0], 0);
-                        lives--;
-                        invuln_timer = 2.0f;
-                    }
-                    if (lives <= 0) {
-                        save_high_score();
-                        state = GameState::GAME_OVER;
-                        play_music(bgm_title);
+                if (b.from_enemy) {
+                    bool hit_p1 = (lives > 0 && invuln_timer <= 0.0f && rects_overlap(b.x, b.y, 18, 14, px + 14, py + 12, 74, 44));
+                    bool hit_p2 = (coop_mode && p2_lives > 0 && p2_invuln_timer <= 0.0f && rects_overlap(b.x, b.y, 18, 14, p2x + 14, p2y + 12, 74, 44));
+                    if (hit_p1 || hit_p2) {
+                        b.active = false;
+                        if (shield_active) {
+                            shield_active = false;
+                            if (hit_p1) invuln_timer = 1.2f;
+                            if (hit_p2) p2_invuln_timer = 1.2f;
+                            add_shake(0.18f, 6.0f);
+                            if (sfx_move) Mix_PlayChannel(-1, sfx_move, 0);
+                            banner_text = th_font.loaded() ? Lang::SHIELD_BREAK.th : Lang::SHIELD_BREAK.en;
+                            banner_timer = 1.2f;
+                        } else {
+                            add_shake(0.32f, 9.0f);
+                            float ex = hit_p1 ? px + 40.0f : p2x + 40.0f;
+                            float ey = hit_p1 ? py + 30.0f : p2y + 30.0f;
+                            spawn_debris_burst(debris, ex, ey, 10);
+                            if (sfx_expl[0]) Mix_PlayChannel(-1, sfx_expl[0], 0);
+                            if (hit_p1) { lives = std::max(0, lives - 1); invuln_timer = 2.0f; }
+                            if (hit_p2) { p2_lives = std::max(0, p2_lives - 1); p2_invuln_timer = 2.0f; }
+                        }
+                        if (lives <= 0 && (!coop_mode || p2_lives <= 0)) {
+                            save_high_score();
+                            state = GameState::GAME_OVER;
+                            play_music(bgm_title);
+                        }
                     }
                 }
             }
@@ -1048,19 +1137,23 @@ int main(int argc, char* argv[]) {
 
                 for (auto& b : bullets) {
                     if (!b.active || b.from_enemy) continue;
-                    if (rects_overlap(b.x, b.y, 44, 18, en.x, en.y, ew, eh)) {
-                        b.active = false;
+                    if (rects_overlap(b.x, b.y, 44, 24, en.x, en.y, ew, eh)) {
+                        if (!b.piercing) b.active = false;
                         en.hp -= b.dmg;
                         en.hit_flash = 0.08f;
+                        sparks.push_back({b.x + 12.0f, b.y + 8.0f, 0.12f});
                         if (en.hp <= 0) {
                             en.active = false;
                             combo_count++;
                             combo_timer = 2.6f;
                             int mult = std::min(4, 1 + (combo_count / 3));
                             int pts = (en.kind + 1) * 100 * mult;
-                            score += pts;
+                            if (b.owner == 1 && coop_mode) p2_score += pts;
+                            else score += pts;
                             add_shake(0.12f, 4.5f);
                             add_popup(en.x + 12.0f, en.y, "+" + std::to_string(pts), {255, 225, 95, 255});
+                            stage_killed++;
+                            explosions.push_back({en.x + ew * 0.5f, en.y + eh * 0.5f, ew * 1.45f, 0.0f, 0.42f});
                             spawn_debris_burst(debris, en.x + ew * 0.5f, en.y + eh * 0.5f, 8);
                             int s_idx = std::rand() % 3;
                             if (sfx_expl[s_idx]) Mix_PlayChannel(-1, sfx_expl[s_idx], 0);
@@ -1125,6 +1218,12 @@ int main(int argc, char* argv[]) {
                 }
             }
 
+            for (auto& ex : explosions) ex.timer += dt;
+            explosions.erase(std::remove_if(explosions.begin(), explosions.end(), [](const ExplosionAnim& e){ return e.timer >= e.dur; }), explosions.end());
+
+            for (auto& sp : sparks) sp.life -= dt;
+            sparks.erase(std::remove_if(sparks.begin(), sparks.end(), [](const HitSpark& s){ return s.life <= 0.0f; }), sparks.end());
+
             for (auto& fp : popups) {
                 if (!fp.active) continue;
                 fp.y += fp.vy * dt;
@@ -1164,7 +1263,20 @@ int main(int argc, char* argv[]) {
             SDL_RenderCopy(ren, tex_balloon, nullptr, &br1);
             SDL_RenderCopy(ren, tex_balloon, nullptr, &br2);
         }
+        if (tex_cloud && !on_menu) {
+            int cx1 = SCREEN_W - (static_cast<int>(bg_scroll * 0.14f) % (SCREEN_W + 320));
+            int cx2 = SCREEN_W - (static_cast<int>(bg_scroll * 0.10f + 680) % (SCREEN_W + 320));
+            SDL_Rect cr1{cx1, 86, 290, 84};
+            SDL_Rect cr2{cx2, 148, 230, 66};
+            SDL_RenderCopy(ren, tex_cloud, nullptr, &cr1);
+            SDL_RenderCopy(ren, tex_cloud, nullptr, &cr2);
+        }
         draw_scrolling_layer(ren, tex_layer_far,  bg_scroll * 0.25f, SCREEN_H - 460, 320);
+        if (tex_boat && !on_menu && (current_level % 5) == 0) {
+            int bx = SCREEN_W - (static_cast<int>(bg_scroll * 0.35f + 220) % (SCREEN_W + 300));
+            SDL_Rect br{bx, SCREEN_H - 228, 208, 71};
+            SDL_RenderCopy(ren, tex_boat, nullptr, &br);
+        }
         draw_scrolling_layer(ren, tex_layer_mid,  bg_scroll * 0.65f, SCREEN_H - 300, 220);
         draw_scrolling_layer(ren, tex_layer_near, bg_scroll * 1.15f, SCREEN_H - 120, 128);
 
@@ -1234,10 +1346,10 @@ int main(int argc, char* argv[]) {
                     }
                 }
                 SDL_Color col = sel ? SDL_Color{255, 255, 255, 255} : SDL_Color{255, 175, 45, 255};
-                if (clay_font.loaded()) {
-                    clay_font.draw(ren, items_en[i], 0, y, 1.65f, col.r, col.g, col.b, true, SCREEN_W);
-                } else if (th_font.loaded()) {
+                if (th_font.loaded()) {
                     th_font.draw(ren, th_font.med, items_th[i], 0, y, col, true, SCREEN_W);
+                } else if (clay_font.loaded()) {
+                    clay_font.draw(ren, items_en[i], 0, y, 1.65f, col.r, col.g, col.b, true, SCREEN_W);
                 } else {
                     draw_text_centered(ren, items_en[i], SCREEN_W, y + 6, 3, col.r, col.g, col.b);
                 }
@@ -1271,10 +1383,10 @@ int main(int argc, char* argv[]) {
                 SDL_Rect mr{(SCREEN_W - map_w) / 2, 0, map_w, map_h};
                 SDL_RenderCopy(ren, tex_levels_bg, nullptr, &mr);
             }
-            if (clay_font.loaded()) {
-                clay_font.draw(ren, "Select Starting Level", 0, 20, 1.95f, 255, 85, 60, true, SCREEN_W);
-            } else if (th_font.loaded()) {
+            if (th_font.loaded()) {
                 th_font.draw(ren, th_font.big, Lang::LEVEL_SELECT_TITLE.th, 0, 20, {255, 95, 70, 255}, true, SCREEN_W);
+            } else if (clay_font.loaded()) {
+                clay_font.draw(ren, "Select Starting Level", 0, 20, 1.95f, 255, 85, 60, true, SCREEN_W);
             } else {
                 draw_text_centered(ren, Lang::LEVEL_SELECT_TITLE.en, SCREEN_W, 28, 4, 255, 95, 70);
             }
@@ -1372,10 +1484,10 @@ int main(int argc, char* argv[]) {
                 }
                 SDL_Color col = sel ? SDL_Color{255, 255, 255, 255} : SDL_Color{255, 175, 45, 255};
                 std::string lbl_en = "TYPE-" + std::to_string(i + 1);
-                if (clay_font.loaded()) {
-                    clay_font.draw(ren, lbl_en, 0, y, 1.65f, col.r, col.g, col.b, true, SCREEN_W);
-                } else if (th_font.loaded()) {
+                if (th_font.loaded()) {
                     th_font.draw(ren, th_font.med, Lang::SHIP_TYPE[i].th, 0, y, col, true, SCREEN_W);
+                } else if (clay_font.loaded()) {
+                    clay_font.draw(ren, lbl_en, 0, y, 1.65f, col.r, col.g, col.b, true, SCREEN_W);
                 } else {
                     draw_text_centered(ren, Lang::SHIP_TYPE[i].en, SCREEN_W, y + 6, 3, col.r, col.g, col.b);
                 }
@@ -1444,8 +1556,19 @@ int main(int argc, char* argv[]) {
                     int bw = (b.dmg >= 3) ? 72 : 52;
                     int bh = (b.dmg >= 3) ? 30 : 22;
                     SDL_Rect dst{static_cast<int>(b.x), static_cast<int>(b.y), bw, bh};
-                    if (b.dmg >= 3 && tex_laser) { SDL_Rect lsrc{0, 0, 64, 32}; SDL_RenderCopy(ren, tex_laser, &lsrc, &dst); }
-                    else if (tex_bullet) SDL_RenderCopy(ren, tex_bullet, &src, &dst);
+                    if (b.piercing) {
+                        // Green crescent energy wave matching PC screenshot image_cedf64.png
+                        int cx = static_cast<int>(b.x) - 10;
+                        int cy = static_cast<int>(b.y) + 10;
+                        SDL_SetRenderDrawColor(ren, 110, 255, 85, 240);
+                        draw_circle_outline(ren, cx, cy, 46, 4);
+                        SDL_SetRenderDrawColor(ren, 235, 255, 195, 245);
+                        draw_circle_outline(ren, cx + 2, cy, 44, 2);
+                    } else if (b.dmg >= 3 && tex_laser) {
+                        SDL_Rect lsrc{0, 0, 64, 32}; SDL_RenderCopy(ren, tex_laser, &lsrc, &dst);
+                    } else if (tex_bullet) {
+                        SDL_RenderCopy(ren, tex_bullet, &src, &dst);
+                    }
                 }
             }
 
@@ -1464,18 +1587,22 @@ int main(int argc, char* argv[]) {
                     src = {f * 60, 0, 60, 35};
                     if (en.kind == 4) dst = {static_cast<int>(en.x), static_cast<int>(en.y), 104, 62};
                 } else if (en.kind == 1) {
-                    src = {0, 0, 65, 35};
+                    int f = static_cast<int>(anim_timer * 0.8f + en.phase) % 2;
+                    src = {f * 65, 0, 65, 35};
                 } else if (en.kind == 2) {
-                    src = {0, 0, 106, 98};
-                    dst = {static_cast<int>(en.x), static_cast<int>(en.y), 112, 104};
+                    int f = static_cast<int>(anim_timer * 0.6f + en.phase) % 3;
+                    src = {f * 106, 0, 106, 103};
+                    dst = {static_cast<int>(en.x), static_cast<int>(en.y), 112, 108};
                 } else if (en.kind == 5) {
                     src = {0, 0, 50, 60};
                     dst = {static_cast<int>(en.x), static_cast<int>(en.y), 58, 70};
                 } else if (en.kind == 6) {
-                    src = {0, 0, 96, 82};
+                    int f = static_cast<int>(anim_timer * 0.6f + en.phase) % 2;
+                    src = {f * 96, 0, 96, 82};
                     dst = {static_cast<int>(en.x), static_cast<int>(en.y), 92, 78};
                 } else {
-                    src = {0, 0, 64, 60};
+                    int f = static_cast<int>(anim_timer * 0.7f + en.phase) % 4;
+                    src = {f * 64, 0, 64, 60};
                     dst = {static_cast<int>(en.x), static_cast<int>(en.y), 78, 72};
                 }
                 if (tex_enemy[en.kind]) {
@@ -1506,6 +1633,25 @@ int main(int argc, char* argv[]) {
                         bw = static_cast<int>(tw * sc);
                         bh = static_cast<int>(th * sc);
                     }
+                    int bl = current_level % 5;
+                    if (bl == 1 && tex_boss2_body && tex_boss2_tail) {
+                        SDL_Rect tail_dst{static_cast<int>(boss.x + bw * 0.7f), static_cast<int>(boss.y + bh * 0.25f), static_cast<int>(bw * 0.7f), static_cast<int>(bh * 0.55f)};
+                        SDL_Rect body_dst{static_cast<int>(boss.x + bw * 0.4f), static_cast<int>(boss.y + bh * 0.15f), static_cast<int>(bw * 0.55f), static_cast<int>(bh * 0.7f)};
+                        SDL_RenderCopy(ren, tex_boss2_tail, nullptr, &tail_dst);
+                        SDL_RenderCopy(ren, tex_boss2_body, nullptr, &body_dst);
+                    } else if (bl == 2 && tex_boss3_base) {
+                        SDL_Rect base_dst{static_cast<int>(boss.x + 12), static_cast<int>(boss.y + 18), bw, bh};
+                        SDL_RenderCopy(ren, tex_boss3_base, nullptr, &base_dst);
+                    } else if (bl == 3 && tex_boss4_bln) {
+                        SDL_Rect bln_dst{static_cast<int>(boss.x + 10), static_cast<int>(boss.y - bh * 0.65f), bw, bh};
+                        SDL_RenderCopy(ren, tex_boss4_bln, nullptr, &bln_dst);
+                    } else if (bl == 4 && tex_boss5_body && tex_boss5_tail) {
+                        SDL_Rect t5{static_cast<int>(boss.x + bw * 0.85f), static_cast<int>(boss.y + 20), bw, bh};
+                        SDL_Rect b5{static_cast<int>(boss.x + bw * 0.55f), static_cast<int>(boss.y + bh * 0.35f), bw, bh / 3};
+                        SDL_RenderCopy(ren, tex_boss5_tail, nullptr, &t5);
+                        SDL_RenderCopy(ren, tex_boss5_body, nullptr, &b5);
+                        if (boss.hit_flash > 0.0f && tex_boss5_hurt) bt = tex_boss5_hurt;
+                    }
                     if (boss.hit_flash > 0.0f) SDL_SetTextureColorMod(bt, 255, 160, 160);
                     else SDL_SetTextureColorMod(bt, 255, 255, 255);
                     SDL_Rect dst{static_cast<int>(boss.x), static_cast<int>(boss.y), bw, bh};
@@ -1524,6 +1670,27 @@ int main(int argc, char* argv[]) {
                 } else {
                     draw_text_centered(ren, Lang::BOSS.en, SCREEN_W, 60, 2, 255, 110, 110);
                 }
+            }
+
+            // Real PC clay explosion animation (explosion_big1..6.bmp)
+            for (const auto& ex : explosions) {
+                int idx = std::min(5, static_cast<int>((ex.timer / ex.dur) * 6.0f));
+                if (tex_exp[idx]) {
+                    int s = static_cast<int>(ex.size);
+                    SDL_Rect edst{static_cast<int>(ex.x - s * 0.5f), static_cast<int>(ex.y - s * 0.5f), s, s};
+                    SDL_RenderCopy(ren, tex_exp[idx], nullptr, &edst);
+                }
+            }
+
+            // White spiky impact sparks matching PC screenshot image_cedf64.png
+            for (const auto& sp : sparks) {
+                int sx = static_cast<int>(sp.x), sy = static_cast<int>(sp.y);
+                int r = static_cast<int>(10 + (sp.life / 0.14f) * 14);
+                SDL_SetRenderDrawColor(ren, 255, 255, 255, 245);
+                SDL_RenderDrawLine(ren, sx - r, sy, sx + r, sy);
+                SDL_RenderDrawLine(ren, sx, sy - r, sx, sy + r);
+                SDL_RenderDrawLine(ren, sx - r * 7 / 10, sy - r * 7 / 10, sx + r * 7 / 10, sy + r * 7 / 10);
+                SDL_RenderDrawLine(ren, sx - r * 7 / 10, sy + r * 7 / 10, sx + r * 7 / 10, sy - r * 7 / 10);
             }
 
             for (const auto& d : debris) {
@@ -1558,9 +1725,14 @@ int main(int argc, char* argv[]) {
             }
 
             if (clay_font.loaded()) {
-                clay_font.draw(ren, format_score_padded(score), 36, 16, 1.85f, 255, 190, 45);
-                clay_font.draw(ren, format_timer(level_elapsed), 0, 18, 1.45f, 255, 255, 255, true, SCREEN_W);
-                clay_font.draw(ren, "AREA " + std::to_string(current_level + 1), SCREEN_W - 210, 18, 1.45f, 255, 220, 90);
+                // Exact PC top HUD: P1 score (orange-yellow left), P2 score (red center when coop)
+                clay_font.draw(ren, format_score_padded(score), 44, 16, 1.85f, 255, 180, 40);
+                if (coop_mode) {
+                    clay_font.draw(ren, format_score_padded(p2_score), 0, 16, 1.85f, 255, 70, 55, true, SCREEN_W);
+                }
+                if (level_elapsed < 10.0f) {
+                    clay_font.draw(ren, format_timer(level_elapsed), 0, 118, 1.55f, 255, 255, 255, true, SCREEN_W);
+                }
                 if (combo_count >= 3) {
                     int mult = std::min(4, 1 + (combo_count / 3));
                     clay_font.draw(ren, "x" + std::to_string(mult), SCREEN_W - 110, 56, 1.35f, 255, 195, 65);
@@ -1602,7 +1774,7 @@ int main(int argc, char* argv[]) {
                 draw_text(ren, "LV:" + std::to_string(current_level + 1), SCREEN_W - 140, 24, 4, 255, 255, 255);
             }
 
-            if (!boss.active && state == GameState::PLAYING) {
+            if (!boss.active && state == GameState::PLAYING && !clay_font.loaded()) {
                 int target_s = std::max(1, next_boss_score);
                 int prev_s = std::max(0, next_boss_score - 2500);
                 float prog = std::clamp(static_cast<float>(score - prev_s) / static_cast<float>(target_s - prev_s), 0.0f, 1.0f);
@@ -1616,19 +1788,62 @@ int main(int argc, char* argv[]) {
                 else draw_text(ren, Lang::BOSS_PROGRESS.en, SCREEN_W - 220, SCREEN_H - 54, 2, 255, 235, 160);
             }
 
+            // Slot 1: P1 hearts + orange ship icon + xLives + weapon type / timer
             for (int i = 0; i < lives; ++i) {
-                SDL_Rect hr{36 + i * 44, SCREEN_H - 102, 34, 34};
+                SDL_Rect hr{46 + i * 44, SCREEN_H - 102, 34, 34};
                 if (tex_heart) SDL_RenderCopy(ren, tex_heart, nullptr, &hr);
             }
             if (tex_player) {
                 SDL_Rect sicon_src{120, 0, 60, 49};
-                SDL_Rect sicon_dst{36, SCREEN_H - 60, 56, 46};
+                SDL_Rect sicon_dst{44, SCREEN_H - 60, 58, 46};
                 SDL_RenderCopy(ren, tex_player, &sicon_src, &sicon_dst);
             }
-            draw_text(ren, "x" + std::to_string(lives) + "  T" + std::to_string(weapon_mode + 1), 102, SCREEN_H - 46, 3, 255, 220, 80);
-            if (!coop_mode && state == GameState::PLAYING) {
-                if (th_font.loaded()) th_font.draw(ren, th_font.sm, Lang::PRESS_FIRE_JOIN.th, 0, SCREEN_H - 44, {255, 115, 95, 230}, true, SCREEN_W);
-                else draw_text_centered(ren, Lang::PRESS_FIRE_JOIN.en, SCREEN_W, SCREEN_H - 36, 2, 255, 115, 95);
+            if (clay_font.loaded()) {
+                clay_font.draw(ren, "x" + std::to_string(lives), 110, SCREEN_H - 52, 1.55f, 255, 195, 50);
+                if (weapon_timer > 0.0f) {
+                    clay_font.draw(ren, std::to_string(static_cast<int>(weapon_timer) + 1), 192, SCREEN_H - 52, 1.55f, 255, 75, 55);
+                } else {
+                    clay_font.draw(ren, "T" + std::to_string(selected_ship_type + 1), 192, SCREEN_H - 52, 1.45f, 240, 245, 255);
+                }
+            } else {
+                draw_text(ren, "x" + std::to_string(lives) + "  T" + std::to_string(weapon_mode + 1), 110, SCREEN_H - 46, 3, 255, 220, 80);
+            }
+
+            // Slot 2: P2 (hearts + red ship when coop, else red "Press FIRE to Join")
+            if (coop_mode) {
+                for (int i = 0; i < p2_lives; ++i) {
+                    SDL_Rect hr2{SCREEN_W / 2 - 140 + i * 44, SCREEN_H - 102, 34, 34};
+                    if (tex_heart) SDL_RenderCopy(ren, tex_heart, nullptr, &hr2);
+                }
+                if (tex_player2) {
+                    SDL_Rect s2_src{120, 0, 60, 49};
+                    SDL_Rect s2_dst{SCREEN_W / 2 - 142, SCREEN_H - 60, 58, 46};
+                    SDL_RenderCopy(ren, tex_player2, &s2_src, &s2_dst);
+                }
+                if (clay_font.loaded()) {
+                    clay_font.draw(ren, "x" + std::to_string(p2_lives), SCREEN_W / 2 - 76, SCREEN_H - 52, 1.55f, 255, 85, 60);
+                    clay_font.draw(ren, "T" + std::to_string(selected_ship_type + 1), SCREEN_W / 2 + 8, SCREEN_H - 52, 1.45f, 240, 245, 255);
+                }
+            } else if (state == GameState::PLAYING) {
+                if (th_font.loaded()) {
+                    th_font.draw(ren, th_font.sm, "ต่อจอย Pro", SCREEN_W / 2 - 65, SCREEN_H - 84, {255, 85, 65, 240});
+                    th_font.draw(ren, th_font.sm, "เพื่อร่วมเล่น", SCREEN_W / 2 - 68, SCREEN_H - 54, {255, 85, 65, 240});
+                } else if (clay_font.loaded()) {
+                    clay_font.draw(ren, "Press FIRE", SCREEN_W / 2 - 90, SCREEN_H - 86, 1.35f, 255, 80, 60);
+                    clay_font.draw(ren, "to Join", SCREEN_W / 2 - 64, SCREEN_H - 50, 1.35f, 255, 80, 60);
+                } else {
+                    draw_text_centered(ren, Lang::PRESS_FIRE_JOIN.en, SCREEN_W, SCREEN_H - 36, 2, 255, 115, 95);
+                }
+            }
+
+            // Slot 3: P3 green join slot matching PC layout
+            if (state == GameState::PLAYING) {
+                if (th_font.loaded()) {
+                    th_font.draw(ren, th_font.sm, "กดปุ่มเพื่อร่วมเล่น", SCREEN_W - 260, SCREEN_H - 68, {115, 240, 95, 240});
+                } else if (clay_font.loaded()) {
+                    clay_font.draw(ren, "Press FIRE", SCREEN_W - 285, SCREEN_H - 86, 1.35f, 115, 240, 95);
+                    clay_font.draw(ren, "to Join", SCREEN_W - 245, SCREEN_H - 50, 1.35f, 115, 240, 95);
+                }
             }
 
             if (state == GameState::PAUSED) {
@@ -1654,6 +1869,24 @@ int main(int argc, char* argv[]) {
                     SDL_Color col = (i == pause_cursor) ? SDL_Color{255,255,255,255} : SDL_Color{255,195,55,255};
                     if (th_font.loaded()) th_font.draw(ren, th_font.med, p_th[i], 0, y, col, true, SCREEN_W);
                     else draw_text_centered(ren, p_en[i], SCREEN_W, y + 6, 3, col.r, col.g, col.b);
+                }
+            }
+            if (state == GameState::STAGE_CLEAR) {
+                SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
+                SDL_SetRenderDrawColor(ren, 12, 18, 34, 180);
+                SDL_Rect dim{0, 0, SCREEN_W, SCREEN_H};
+                SDL_RenderFillRect(ren, &dim);
+                int pct = (stage_spawned > 0) ? std::min(100, (stage_killed * 100) / stage_spawned) : 100;
+                if (th_font.loaded()) {
+                    th_font.draw(ren, th_font.big, "สรุปผลด่าน " + std::to_string(current_level + 1), 0, 170, {255, 195, 60, 255}, true, SCREEN_W);
+                    th_font.draw(ren, th_font.med, "กำจัดศัตรูได้: " + std::to_string(pct) + "%", 0, 280, {255, 255, 255, 255}, true, SCREEN_W);
+                    th_font.draw(ren, th_font.med, "คะแนนรวม: " + format_score_padded(score), 0, 340, {255, 235, 110, 255}, true, SCREEN_W);
+                    th_font.draw(ren, th_font.med, "โบนัสผ่านด่าน: +1 ชีวิต!", 0, 400, {120, 255, 140, 255}, true, SCREEN_W);
+                    th_font.draw(ren, th_font.sm, "กด A เพื่อไปด่าน " + std::to_string(current_level + 2), 0, 495, {255, 240, 190, 255}, true, SCREEN_W);
+                } else if (clay_font.loaded()) {
+                    clay_font.draw(ren, "EVALUATION", 0, 180, 1.9f, 255, 195, 60, true, SCREEN_W);
+                    clay_font.draw(ren, "TARGETS: " + std::to_string(pct) + "%", 0, 290, 1.6f, 255, 255, 255, true, SCREEN_W);
+                    clay_font.draw(ren, format_score_padded(score), 0, 360, 1.6f, 255, 235, 110, true, SCREEN_W);
                 }
             }
             if (state == GameState::VICTORY) {
@@ -1743,10 +1976,20 @@ int main(int argc, char* argv[]) {
     if (tex_bullet)       SDL_DestroyTexture(tex_bullet);
     if (tex_enemy_bullet) SDL_DestroyTexture(tex_enemy_bullet);
     if (tex_balloon) SDL_DestroyTexture(tex_balloon);
+    if (tex_boat)    SDL_DestroyTexture(tex_boat);
+    if (tex_cloud)   SDL_DestroyTexture(tex_cloud);
     if (tex_bubble) SDL_DestroyTexture(tex_bubble);
     if (tex_laser) SDL_DestroyTexture(tex_laser);
+    for (int i = 0; i < 6; ++i) if (tex_exp[i]) SDL_DestroyTexture(tex_exp[i]);
     for (int i = 0; i < 8; ++i) if (tex_enemy[i]) SDL_DestroyTexture(tex_enemy[i]);
     for (int i = 0; i < 5; ++i) if (tex_boss[i]) SDL_DestroyTexture(tex_boss[i]);
+    if (tex_boss2_body) SDL_DestroyTexture(tex_boss2_body);
+    if (tex_boss2_tail) SDL_DestroyTexture(tex_boss2_tail);
+    if (tex_boss3_base) SDL_DestroyTexture(tex_boss3_base);
+    if (tex_boss4_bln)  SDL_DestroyTexture(tex_boss4_bln);
+    if (tex_boss5_hurt) SDL_DestroyTexture(tex_boss5_hurt);
+    if (tex_boss5_body) SDL_DestroyTexture(tex_boss5_body);
+    if (tex_boss5_tail) SDL_DestroyTexture(tex_boss5_tail);
     for (int i = 0; i < 4; ++i) if (tex_debris[i]) SDL_DestroyTexture(tex_debris[i]);
 
     SDL_DestroyRenderer(ren);
