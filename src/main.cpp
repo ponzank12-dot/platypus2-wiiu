@@ -102,7 +102,7 @@ static Mix_Music* load_bgm(const std::string& rel) {
     return Mix_LoadMUS(asset_path(rel).c_str());
 }
 
-static void draw_sky_and_sea(SDL_Renderer* r, int level_idx, bool menu_night = false) {
+static void draw_sky_and_sea(SDL_Renderer* r, int level_idx, bool menu_night = false, int water_mode_override = -1) {
     const int sky_h = SCREEN_H - 190;
     // Matched directly to the full 82-min Platypus 2 PC walkthrough video (Areas 1-5)
     // A1: Arctic blue-purple | A2: Desert sky | A3: Red volcano/Saturn | A4: City blue | A5: Alien purple cavern
@@ -136,6 +136,9 @@ static void draw_sky_and_sea(SDL_Renderer* r, int level_idx, bool menu_night = f
     const Uint8 sea_bg[5] = { 38,  48,   8,  46,   8};
     const Uint8 sea_bb[5] = {118,  22,  10,  92,  72};
     int si = menu_night ? 0 : (level_idx % 5);
+    if (!menu_night && water_mode_override == 1) si = 2; // lava (opcode 9)
+    else if (!menu_night && water_mode_override == 2) si = 1; // wateryellow/amber (opcode 10)
+    else if (!menu_night && water_mode_override == 0 && (level_idx % 5) != 4) si = 0; // water (opcode 8)
     for (int y = sky_h; y < SCREEN_H; y += 8) {
         float t = static_cast<float>(y - sky_h) / 190.0f;
         Uint8 cr = static_cast<Uint8>(sea_tr[si] * (1.0f - t) + sea_br[si] * t);
@@ -491,6 +494,8 @@ int main(int argc, char* argv[]) {
     SDL_Texture* tex_balloon = load_sprite(ren, "data/gfx/balloons.bmp", true);
     SDL_Texture* tex_boat    = load_sprite(ren, "data/scenery/boat1.bmp", true);
     SDL_Texture* tex_cloud   = load_sprite(ren, "data/scenery/cloud1.bmp", true);
+    SDL_Texture* tex_buoy = load_sprite(ren, "data/scenery/buoy3.bmp", true);
+    SDL_Texture* tex_dish = load_sprite(ren, "data/scenery/dish.bmp", true);
     SDL_Texture* tex_planet[3] = {
         load_sprite(ren, "data/planets/planet2.bmp", true),
         load_sprite(ren, "data/planets/planet3.bmp", true),
@@ -1250,7 +1255,7 @@ int main(int argc, char* argv[]) {
                             int pts = (en.kind + 1) * 100 * mult;
                             if (b.owner == 1 && coop_mode) p2_score += pts;
                             else score += pts;
-                            add_shake(0.12f, 4.5f);
+                            // Avoid Wii U GX2 viewport flicker on every normal enemy kill
                             add_popup(en.x + 12.0f, en.y, "+" + std::to_string(pts), {255, 225, 95, 255});
                             stage_killed++;
                             explosions.push_back({en.x + ew * 0.5f, en.y + eh * 0.5f, ew * 1.45f, 0.0f, 0.42f});
@@ -1302,8 +1307,10 @@ int main(int argc, char* argv[]) {
                         shield_active = true;
                         banner_text = th_font.loaded() ? Lang::SHIELD_ON.th : Lang::SHIELD_ON.en;
                     } else {
+                        // Exact _fp2player_setweapon (Platypus2.RWG 0x017830): reset cooldown on switch, +599f capped at 2969f
+                        if (pu.kind != weapon_mode) fire_timer = 0.0f;
                         weapon_mode = pu.kind;
-                        weapon_timer = 12.0f;
+                        weapon_timer = std::min(weapon_timer + (599.0f / 60.0f), (2969.0f / 60.0f));
                         if (pu.kind == 1) banner_text = th_font.loaded() ? "ได้ปืน 3 ทาง!" : "3-WAY SPREAD!";
                         else if (pu.kind == 2) banner_text = th_font.loaded() ? "ได้ปืนรัว!" : "RAPID FIRE!";
                         else banner_text = th_font.loaded() ? "ได้ปืนพลังสูง!" : "HEAVY PULSE!";
@@ -1343,16 +1350,10 @@ int main(int argc, char* argv[]) {
         }
 
         // ---- RENDER ----
-        if (shake_timer > 0.0f && state == GameState::PLAYING) {
-            int ox = (std::rand() % static_cast<int>(shake_mag * 2 + 1)) - static_cast<int>(shake_mag);
-            int oy = (std::rand() % static_cast<int>(shake_mag * 2 + 1)) - static_cast<int>(shake_mag);
-            SDL_Rect vp{ox, oy, SCREEN_W, SCREEN_H};
-            SDL_RenderSetViewport(ren, &vp);
-        } else {
-            SDL_RenderSetViewport(ren, nullptr);
-        }
+        // Smooth clamped viewport shake (prevents GX2 black-edge flicker on Wii U)
+        SDL_RenderSetViewport(ren, nullptr);
         bool on_menu = (state == GameState::TITLE || state == GameState::SHIP_SELECT);
-        draw_sky_and_sea(ren, current_level, on_menu);
+        draw_sky_and_sea(ren, current_level, on_menu, on_menu ? -1 : water_mode);
         if (tex_balloon && !on_menu) {
             int bx1 = SCREEN_W - (static_cast<int>(bg_scroll * 0.22f) % (SCREEN_W + 180));
             int bx2 = SCREEN_W - (static_cast<int>(bg_scroll * 0.16f + 640) % (SCREEN_W + 180));
@@ -1385,6 +1386,17 @@ int main(int argc, char* argv[]) {
             int bx = SCREEN_W - (static_cast<int>(bg_scroll * 0.35f + 220) % (SCREEN_W + 300));
             SDL_Rect br{bx, SCREEN_H - 228, 208, 71};
             SDL_RenderCopy(ren, tex_boat, nullptr, &br);
+        }
+        if (tex_buoy && !on_menu && (current_level % 5) == 0) {
+            int bux = SCREEN_W - (static_cast<int>(bg_scroll * 0.72f + 560) % (SCREEN_W + 260));
+            int bob = static_cast<int>(std::sin(anim_timer * 0.5f) * 5.0f);
+            SDL_Rect bur{bux, SCREEN_H - 188 + bob, 64, 90};
+            SDL_RenderCopy(ren, tex_buoy, nullptr, &bur);
+        }
+        if (tex_dish && !on_menu && ((current_level % 5) == 1 || (current_level % 5) == 3)) {
+            int dx = SCREEN_W - (static_cast<int>(bg_scroll * 0.45f + 380) % (SCREEN_W + 320));
+            SDL_Rect dr{dx, SCREEN_H - 260, 96, 112};
+            SDL_RenderCopy(ren, tex_dish, nullptr, &dr);
         }
         if (!on_menu && (current_level % 5) == 2) {
             int ef = static_cast<int>(anim_timer * 0.8f) % 5;
@@ -1634,7 +1646,9 @@ int main(int argc, char* argv[]) {
                 draw_text_centered(ren, Lang::SHIP_HINT.en, SCREEN_W, SCREEN_H - 38, 2, 255, 240, 190);
             }
         } else {
-            bool flash_white = (invuln_timer > 0.0f) && ((static_cast<int>(invuln_timer * 14) % 2) == 0);
+            // Exact _fp2player_draw (0x01afb8..0x01b098): flash white only if invuln > 0, (invuln % 4) >= 2, and no shield bubble
+            int invuln_frames = static_cast<int>(invuln_timer * 60.0f);
+            bool flash_white = (!shield_active) && (invuln_frames > 0) && ((invuln_frames % 4) >= 2);
             if (state == GameState::PLAYING && tex_player) {
                 int fl = 14 + (static_cast<int>(anim_timer * 6.0f) % 14);
                 SDL_SetRenderDrawColor(ren, 255, 210, 80, 220);
@@ -1650,15 +1664,17 @@ int main(int argc, char* argv[]) {
                 SDL_RenderCopy(ren, ptex, &src, &dst);
 
                 if (shield_active && tex_bubble) {
-                    int bframe = static_cast<int>(anim_timer * 1.2f) % 8;
+                    // Exact _fp2player_draw (0x01b1aa..0x01b1c6): 7 - ((t >> 1) % 8)
+                    int bframe = 7 - ((static_cast<int>(anim_timer * 30.0f)) % 8);
                     SDL_Rect bsrc{bframe * 64, 0, 64, 64};
-                    SDL_Rect bdst{static_cast<int>(px) - 10, static_cast<int>(py) - 14, 122, 112};
+                    SDL_Rect bdst{static_cast<int>(px) - 10, static_cast<int>(py) - 13, 122, 112};
                     SDL_SetTextureAlphaMod(tex_bubble, 205);
                     SDL_RenderCopy(ren, tex_bubble, &bsrc, &bdst);
                 }
                 if (muzzle_flash_timer > 0.0f) {
-                    SDL_SetRenderDrawColor(ren, 255, 250, 170, 240);
-                    SDL_Rect mf{static_cast<int>(px) + 94, static_cast<int>(py) + 28, 22, 22};
+                    SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
+                    SDL_SetRenderDrawColor(ren, 255, 250, 190, 150);
+                    SDL_Rect mf{static_cast<int>(px) + 96, static_cast<int>(py) + 33, 12, 8};
                     SDL_RenderFillRect(ren, &mf);
                 }
             }
@@ -1873,7 +1889,7 @@ int main(int argc, char* argv[]) {
                     clay_font.draw(ren, "x" + std::to_string(mult), SCREEN_W - 110, 56, 1.35f, 255, 195, 65);
                 }
                 if (weapon_timer > 0.0f) {
-                    int pw = static_cast<int>((weapon_timer / 12.0f) * 140.0f);
+                    int pw = std::min(140, static_cast<int>((weapon_timer / (2969.0f / 60.0f)) * 140.0f));
                     SDL_SetRenderDrawColor(ren, 20, 20, 30, 180);
                     SDL_Rect pbg{360, 56, 140, 8};
                     SDL_RenderFillRect(ren, &pbg);
@@ -1895,7 +1911,7 @@ int main(int argc, char* argv[]) {
                     th_font.draw(ren, th_font.med, "คอมโบ x" + std::to_string(mult), SCREEN_W - 220, 62, {255, 190, 60, 255});
                 }
                 if (weapon_timer > 0.0f) {
-                    int pw = static_cast<int>((weapon_timer / 12.0f) * 140.0f);
+                    int pw = std::min(140, static_cast<int>((weapon_timer / (2969.0f / 60.0f)) * 140.0f));
                     SDL_SetRenderDrawColor(ren, 20, 20, 30, 180);
                     SDL_Rect pbg{360, 56, 140, 8};
                     SDL_RenderFillRect(ren, &pbg);
@@ -2114,6 +2130,8 @@ int main(int argc, char* argv[]) {
     if (tex_enemy_bullet) SDL_DestroyTexture(tex_enemy_bullet);
     if (tex_balloon) SDL_DestroyTexture(tex_balloon);
     if (tex_boat)    SDL_DestroyTexture(tex_boat);
+    if (tex_buoy)    SDL_DestroyTexture(tex_buoy);
+    if (tex_dish)    SDL_DestroyTexture(tex_dish);
     if (tex_cloud)   SDL_DestroyTexture(tex_cloud);
     for (int i = 0; i < 3; ++i) if (tex_planet[i]) SDL_DestroyTexture(tex_planet[i]);
     for (int i = 0; i < 5; ++i) if (tex_erupt[i]) SDL_DestroyTexture(tex_erupt[i]);
