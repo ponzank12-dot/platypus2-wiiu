@@ -13,6 +13,7 @@
 #include "font5x7.hpp"
 #include "lang_th.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -170,6 +171,7 @@ struct Enemy {
     int kind;
     float phase;
     float fire_timer;
+    float hit_flash = 0.0f;
     bool active;
 };
 
@@ -180,6 +182,7 @@ struct Boss {
     float fire_timer = 1.0f;
     int hp = 40;
     int max_hp = 40;
+    float hit_flash = 0.0f;
 };
 
 struct PowerUp {
@@ -200,6 +203,7 @@ enum class GameState {
     TITLE,
     SHIP_SELECT,
     PLAYING,
+    PAUSED,
     GAME_OVER
 };
 
@@ -211,11 +215,12 @@ struct InputState {
     bool down_pressed = false;
     bool ok_pressed = false;
     bool back_pressed = false;
+    bool pause_pressed = false;
     bool exit_pressed = false;
 };
 
 struct PrevButtons {
-    bool up = false, down = false, ok = false, back = false;
+    bool up = false, down = false, ok = false, back = false, pause = false;
 };
 
 static InputState poll_input(PrevButtons& prev) {
@@ -225,7 +230,7 @@ static InputState poll_input(PrevButtons& prev) {
         if (e.type == SDL_QUIT) in.exit_pressed = true;
     }
 
-    bool up_down = false, dn_down = false, ok_down = false, bk_down = false;
+    bool up_down = false, dn_down = false, ok_down = false, bk_down = false, ps_down = false;
 
 #ifdef __WIIU__
     VPADStatus vpad{};
@@ -245,6 +250,7 @@ static InputState poll_input(PrevButtons& prev) {
 
         if (vpad.hold & (VPAD_BUTTON_A | VPAD_BUTTON_B | VPAD_BUTTON_Y | VPAD_BUTTON_ZR)) in.fire = true;
         if (vpad.hold & (VPAD_BUTTON_A | VPAD_BUTTON_PLUS)) ok_down = true;
+        if (vpad.hold & VPAD_BUTTON_PLUS) ps_down = true;
         if (vpad.hold & VPAD_BUTTON_B) bk_down = true;
         if (vpad.hold & VPAD_BUTTON_MINUS) in.exit_pressed = true;
     }
@@ -265,6 +271,7 @@ static InputState poll_input(PrevButtons& prev) {
 
         if (kpad.pro.hold & (WPAD_PRO_BUTTON_A | WPAD_PRO_BUTTON_B | WPAD_PRO_BUTTON_Y | WPAD_PRO_TRIGGER_ZR)) in.fire = true;
         if (kpad.pro.hold & (WPAD_PRO_BUTTON_A | WPAD_PRO_BUTTON_PLUS)) ok_down = true;
+        if (kpad.pro.hold & WPAD_PRO_BUTTON_PLUS) ps_down = true;
         if (kpad.pro.hold & WPAD_PRO_BUTTON_B) bk_down = true;
         if (kpad.pro.hold & WPAD_PRO_BUTTON_MINUS) in.exit_pressed = true;
     }
@@ -276,6 +283,7 @@ static InputState poll_input(PrevButtons& prev) {
     if (ks[SDL_SCANCODE_DOWN]  || ks[SDL_SCANCODE_S]) { in.move_y += 1.0f; dn_down = true; }
     if (ks[SDL_SCANCODE_SPACE] || ks[SDL_SCANCODE_Z]) in.fire = true;
     if (ks[SDL_SCANCODE_RETURN]) ok_down = true;
+    if (ks[SDL_SCANCODE_P]) ps_down = true;
     if (ks[SDL_SCANCODE_BACKSPACE] || ks[SDL_SCANCODE_X]) bk_down = true;
     if (ks[SDL_SCANCODE_ESCAPE]) in.exit_pressed = true;
 #endif
@@ -284,10 +292,12 @@ static InputState poll_input(PrevButtons& prev) {
     in.down_pressed = dn_down && !prev.down;
     in.ok_pressed   = ok_down && !prev.ok;
     in.back_pressed = bk_down && !prev.back;
+    in.pause_pressed = ps_down && !prev.pause;
     prev.up   = up_down;
     prev.down = dn_down;
     prev.ok   = ok_down;
     prev.back = bk_down;
+    prev.pause = ps_down;
     return in;
 }
 
@@ -384,7 +394,13 @@ int main(int argc, char* argv[]) {
         load_sprite(ren, "data/enemies/bomber1.bmp", true),
         load_sprite(ren, "data/enemies/gunship.bmp", true)
     };
-    SDL_Texture* tex_boss1 = load_sprite(ren, "data/enemies/boss1-1.bmp", true);
+    SDL_Texture* tex_boss[5] = {
+        load_sprite(ren, "data/enemies/boss1-1.bmp", true),
+        load_sprite(ren, "data/enemies/boss2-head1.bmp", true),
+        load_sprite(ren, "data/enemies/boss3-1.bmp", true),
+        load_sprite(ren, "data/enemies/boss4.bmp", true),
+        load_sprite(ren, "data/enemies/boss5head.bmp", true)
+    };
 
     SDL_Texture* tex_debris[4] = {
         load_sprite(ren, "data/gfx/debris1-1.png", true),
@@ -451,6 +467,19 @@ int main(int argc, char* argv[]) {
     float px = 140.0f, py = SCREEN_H * 0.5f - 36.0f;
     int lives = 3;
     int score = 0;
+    int high_score = 0;
+    int pause_cursor = 0;
+    {
+        FILE* hf = std::fopen(asset_path("highscore.dat").c_str(), "rb");
+        if (hf) { std::fread(&high_score, sizeof(high_score), 1, hf); std::fclose(hf); }
+    }
+    auto save_high_score = [&]() {
+        if (score > high_score) {
+            high_score = score;
+            FILE* hf = std::fopen(asset_path("highscore.dat").c_str(), "wb");
+            if (hf) { std::fwrite(&high_score, sizeof(high_score), 1, hf); std::fclose(hf); }
+        }
+    };
     int weapon_mode = 0; // 0=twin, 1=3way, 2=rapid, 3=heavy
     float weapon_timer = 0.0f;
     float fire_cooldown = 0.0f;
@@ -562,12 +591,22 @@ int main(int argc, char* argv[]) {
             } else if (in.ok_pressed) {
                 reset_game();
             }
+        } else if (state == GameState::PAUSED) {
+            if (in.up_pressed)   pause_cursor = (pause_cursor + 2) % 3;
+            if (in.down_pressed) pause_cursor = (pause_cursor + 1) % 3;
+            if (in.back_pressed) { state = GameState::PLAYING; }
+            else if (in.ok_pressed) {
+                if (pause_cursor == 0) state = GameState::PLAYING;
+                else if (pause_cursor == 1) reset_game();
+                else { save_high_score(); state = GameState::TITLE; play_music(bgm_title); }
+            }
         } else if (state == GameState::GAME_OVER) {
             if (in.ok_pressed) {
                 state = GameState::TITLE;
                 play_music(bgm_title);
             }
         } else if (state == GameState::PLAYING) {
+            if (in.pause_pressed) { pause_cursor = 0; state = GameState::PAUSED; }
             level_elapsed += dt;
             float diff_mult = (difficulty == 0) ? 0.85f : (difficulty == 1 ? 1.0f : 1.3f);
 
@@ -659,7 +698,7 @@ int main(int argc, char* argv[]) {
                                     evx, 0.0f, hp, kind,
                                     static_cast<float>(std::rand() % 628) / 100.0f,
                                     1.2f + (std::rand() % 180) / 100.0f,
-                                    true
+                                    0.0f, true
                                 });
                             }
                             fallback_spawn_timer = 1.8f;
@@ -676,13 +715,14 @@ int main(int argc, char* argv[]) {
                         SCREEN_W + 40.0f, spawn_y,
                         (-220.0f - kind * 30.0f) * diff_mult, 0.0f, hp, kind,
                         static_cast<float>(std::rand() % 628) / 100.0f,
-                        1.5f, true
+                        1.5f, 0.0f, true
                     });
                     fallback_spawn_timer = 1.4f;
                 }
             }
 
             if (boss.active) {
+                if (boss.hit_flash > 0.0f) boss.hit_flash -= dt;
                 boss.phase += dt * 1.8f;
                 if (boss.x > SCREEN_W - 310.0f) boss.x -= 140.0f * dt;
                 else boss.y = (SCREEN_H * 0.5f - 138.0f) + std::sin(boss.phase) * 150.0f;
@@ -699,6 +739,7 @@ int main(int argc, char* argv[]) {
                     if (rects_overlap(b.x, b.y, 44, 18, boss.x + 20, boss.y + 20, 210, 230)) {
                         b.active = false;
                         boss.hp -= b.dmg;
+                        boss.hit_flash = 0.08f;
                         spawn_debris_burst(debris, b.x, b.y, 2);
                         if (boss.hp <= 0) {
                             boss.active = false;
@@ -729,6 +770,7 @@ int main(int argc, char* argv[]) {
                     lives--;
                     invuln_timer = 2.0f;
                     if (lives <= 0) {
+                        save_high_score();
                         state = GameState::GAME_OVER;
                         play_music(bgm_title);
                     }
@@ -737,6 +779,7 @@ int main(int argc, char* argv[]) {
 
             for (auto& en : enemies) {
                 if (!en.active) continue;
+                if (en.hit_flash > 0.0f) en.hit_flash -= dt;
                 en.phase += dt * 3.0f;
                 en.x += en.vx * dt;
                 en.y += std::sin(en.phase) * 70.0f * dt;
@@ -758,6 +801,7 @@ int main(int argc, char* argv[]) {
                     if (rects_overlap(b.x, b.y, 44, 18, en.x, en.y, ew, eh)) {
                         b.active = false;
                         en.hp -= b.dmg;
+                        en.hit_flash = 0.08f;
                         if (en.hp <= 0) {
                             en.active = false;
                             score += (en.kind + 1) * 100;
@@ -780,6 +824,7 @@ int main(int argc, char* argv[]) {
                     lives--;
                     invuln_timer = 2.0f;
                     if (lives <= 0) {
+                        save_high_score();
                         state = GameState::GAME_OVER;
                         play_music(bgm_title);
                     }
@@ -871,6 +916,13 @@ int main(int argc, char* argv[]) {
                 SDL_Rect cr{36, SCREEN_H - 130, 120, 104};
                 SDL_RenderCopy(ren, tex_citric, nullptr, &cr);
             }
+            if (th_font.loaded()) {
+                th_font.draw(ren, th_font.sm, std::string(Lang::HIGH_SCORE.th) + " " + format_score_padded(high_score),
+                             0, SCREEN_H - 58, {255, 235, 110, 255}, true, SCREEN_W);
+            } else {
+                draw_text_centered(ren, std::string(Lang::HIGH_SCORE.en) + " " + format_score_padded(high_score),
+                                   SCREEN_W, SCREEN_H - 48, 2, 255, 235, 110);
+            }
             if (tex_idigicon) {
                 SDL_Rect ir{SCREEN_W - 180, SCREEN_H - 96, 140, 58};
                 SDL_RenderCopy(ren, tex_idigicon, nullptr, &ir);
@@ -960,12 +1012,29 @@ int main(int argc, char* argv[]) {
                     src = {(f % 3) * 106, (f / 3) * 103, 106, 103};
                     dst = {static_cast<int>(en.x), static_cast<int>(en.y), 112, 106};
                 }
-                if (tex_enemy[en.kind]) SDL_RenderCopy(ren, tex_enemy[en.kind], &src, &dst);
+                if (tex_enemy[en.kind]) {
+                    if (en.hit_flash > 0.0f) SDL_SetTextureColorMod(tex_enemy[en.kind], 255, 180, 180);
+                    else SDL_SetTextureColorMod(tex_enemy[en.kind], 255, 255, 255);
+                    SDL_RenderCopy(ren, tex_enemy[en.kind], &src, &dst);
+                }
             }
 
             if (boss.active) {
-                SDL_Rect dst{static_cast<int>(boss.x), static_cast<int>(boss.y), 259, 277};
-                if (tex_boss1) SDL_RenderCopy(ren, tex_boss1, nullptr, &dst);
+                SDL_Texture* bt = tex_boss[current_level % 5] ? tex_boss[current_level % 5] : tex_boss[0];
+                int bw = 260, bh = 280;
+                if (bt) {
+                    int tw = 0, th = 0;
+                    SDL_QueryTexture(bt, nullptr, nullptr, &tw, &th);
+                    if (tw > 0 && th > 0) {
+                        float sc = std::min(280.0f / tw, 310.0f / th);
+                        bw = static_cast<int>(tw * sc);
+                        bh = static_cast<int>(th * sc);
+                    }
+                    if (boss.hit_flash > 0.0f) SDL_SetTextureColorMod(bt, 255, 160, 160);
+                    else SDL_SetTextureColorMod(bt, 255, 255, 255);
+                    SDL_Rect dst{static_cast<int>(boss.x), static_cast<int>(boss.y), bw, bh};
+                    SDL_RenderCopy(ren, bt, nullptr, &dst);
+                }
                 int bar_w = 420;
                 int fill_w = static_cast<int>(static_cast<float>(boss.hp) / static_cast<float>(boss.max_hp) * bar_w);
                 SDL_SetRenderDrawColor(ren, 40, 20, 20, 200);
@@ -1012,6 +1081,29 @@ int main(int argc, char* argv[]) {
                 if (tex_heart) SDL_RenderCopy(ren, tex_heart, nullptr, &hr);
             }
 
+            if (state == GameState::PAUSED) {
+                SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
+                SDL_SetRenderDrawColor(ren, 10, 14, 28, 175);
+                SDL_Rect dim{0, 0, SCREEN_W, SCREEN_H};
+                SDL_RenderFillRect(ren, &dim);
+                if (th_font.loaded()) {
+                    th_font.draw(ren, th_font.big, Lang::PAUSED.th, 0, 170, {255, 225, 90, 255}, true, SCREEN_W);
+                } else {
+                    draw_text_centered(ren, Lang::PAUSED.en, SCREEN_W, 180, 6, 255, 225, 90);
+                }
+                const UiText p_items[3] = { Lang::PAUSE_RESUME, Lang::PAUSE_RESTART, Lang::PAUSE_MENU };
+                for (int i = 0; i < 3; ++i) {
+                    int y = 300 + i * 68;
+                    if (i == pause_cursor) {
+                        SDL_SetRenderDrawColor(ren, 255, 255, 255, 95);
+                        SDL_Rect bar{SCREEN_W / 2 - 220, y - 6, 440, 48};
+                        SDL_RenderFillRect(ren, &bar);
+                    }
+                    SDL_Color col = (i == pause_cursor) ? SDL_Color{255,255,255,255} : SDL_Color{255,195,55,255};
+                    if (th_font.loaded()) th_font.draw(ren, th_font.med, p_items[i].th, 0, y, col, true, SCREEN_W);
+                    else draw_text_centered(ren, p_items[i].en, SCREEN_W, y + 6, 3, col.r, col.g, col.b);
+                }
+            }
             if (state == GameState::GAME_OVER) {
                 if (th_font.loaded()) {
                     th_font.draw(ren, th_font.big, Lang::GAME_OVER.th, 0, SCREEN_H / 2 - 70, {255,70,70,255}, true, SCREEN_W);
@@ -1057,7 +1149,7 @@ int main(int argc, char* argv[]) {
     if (tex_bullet)       SDL_DestroyTexture(tex_bullet);
     if (tex_enemy_bullet) SDL_DestroyTexture(tex_enemy_bullet);
     for (int i = 0; i < 3; ++i) if (tex_enemy[i]) SDL_DestroyTexture(tex_enemy[i]);
-    if (tex_boss1)        SDL_DestroyTexture(tex_boss1);
+    for (int i = 0; i < 5; ++i) if (tex_boss[i]) SDL_DestroyTexture(tex_boss[i]);
     for (int i = 0; i < 4; ++i) if (tex_debris[i]) SDL_DestroyTexture(tex_debris[i]);
 
     SDL_DestroyRenderer(ren);

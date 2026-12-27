@@ -39,6 +39,11 @@ namespace Lang {
     inline constexpr UiText BOSS            = { "บอส!", "BOSS!" };
     inline constexpr UiText GAME_OVER       = { "จบเกม", "GAME OVER" };
     inline constexpr UiText RETRY           = { "กด A หรือ + เพื่อเล่นใหม่", "PRESS A OR + TO RETRY" };
+    inline constexpr UiText PAUSED          = { "หยุดชั่วคราว", "PAUSED" };
+    inline constexpr UiText PAUSE_RESUME    = { "เล่นต่อ", "RESUME" };
+    inline constexpr UiText PAUSE_RESTART   = { "เริ่มใหม่", "RESTART" };
+    inline constexpr UiText PAUSE_MENU      = { "กลับหน้าเมนู", "MAIN MENU" };
+    inline constexpr UiText HIGH_SCORE      = { "สถิติสูงสุด", "HIGH SCORE" };
 }
 
 struct ThaiFont {
