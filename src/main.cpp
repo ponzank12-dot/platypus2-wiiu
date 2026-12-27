@@ -195,7 +195,7 @@ struct Enemy {
     int max_hp = 1;
     int kind;
     float phase;
-    float fire_timer;
+    float fire_cooldown;
     float hit_flash = 0.0f;
     bool active;
 };
@@ -204,7 +204,7 @@ struct Boss {
     bool active = false;
     float x = 0.0f, y = 0.0f;
     float phase = 0.0f;
-    float fire_timer = 1.0f;
+    float fire_cooldown = 1.0f;
     int hp = 40;
     int max_hp = 40;
     float hit_flash = 0.0f;
@@ -968,7 +968,7 @@ int main(int argc, char* argv[]) {
                 boss.x = SCREEN_W + 60.0f;
                 boss.y = SCREEN_H * 0.5f - 130.0f;
                 boss.phase = 0.0f;
-                boss.fire_timer = 1.2f;
+                boss.fire_cooldown = 1.2f;
                 boss.max_hp = static_cast<int>((35 + current_level * 15) * diff_mult);
                 boss.hp = boss.max_hp;
                 boss_warning_timer = 2.4f;
@@ -1026,7 +1026,7 @@ int main(int argc, char* argv[]) {
                                 boss.x = SCREEN_W + 60.0f;
                                 boss.y = SCREEN_H * 0.5f - 130.0f;
                                 boss.phase = 0.0f;
-                                boss.fire_timer = 1.2f;
+                                boss.fire_cooldown = 1.2f;
                                 boss.max_hp = static_cast<int>((42 + current_level * 18) * diff_mult);
                                 boss.hp = boss.max_hp;
                                 boss_warning_timer = 2.4f;
@@ -1090,8 +1090,8 @@ int main(int argc, char* argv[]) {
                 boss.phase += dt * 1.8f;
                 if (boss.x > SCREEN_W - 310.0f) boss.x -= 140.0f * dt;
                 else boss.y = (SCREEN_H * 0.5f - 138.0f) + std::sin(boss.phase) * 150.0f;
-                boss.fire_timer -= dt;
-                if (boss.fire_timer <= 0.0f) {
+                boss.fire_cooldown -= dt;
+                if (boss.fire_cooldown <= 0.0f) {
                     bool enraged = (boss.hp * 2 <= boss.max_hp);
                     int btype = current_level % 5;
                     if (btype == 0) {
@@ -1101,7 +1101,7 @@ int main(int argc, char* argv[]) {
                             float vy = (k - (n - 1) * 0.5f) * 95.0f * diff_mult;
                             bullets.push_back({boss.x, boss.y + 85.0f + k * 38.0f, -490.0f * diff_mult, vy, 1, true, true});
                         }
-                        boss.fire_timer = (enraged ? 0.95f : 1.30f) / diff_mult;
+                        boss.fire_cooldown = (enraged ? 0.95f : 1.30f) / diff_mult;
                         if (sfx_enemy_bullet) Mix_PlayChannel(-1, sfx_enemy_bullet, 0);
                     } else if (btype == 1) {
                         // Boss 2: Twin heavy straight cannons + aimed center shot
@@ -1110,7 +1110,7 @@ int main(int argc, char* argv[]) {
                         float dx = px - boss.x, dy = py - (boss.y + 120.0f);
                         float len = std::max(1.0f, std::sqrt(dx * dx + dy * dy));
                         bullets.push_back({boss.x, boss.y + 120.0f, (dx / len) * 460.0f * diff_mult, (dy / len) * 460.0f * diff_mult, 1, true, true});
-                        boss.fire_timer = (enraged ? 0.85f : 1.25f) / diff_mult;
+                        boss.fire_cooldown = (enraged ? 0.85f : 1.25f) / diff_mult;
                         if (sfx_enemymissile) Mix_PlayChannel(-1, sfx_enemymissile, 0);
                     } else if (btype == 2) {
                         // Boss 3: Wide sweeping lava wave
@@ -1119,7 +1119,7 @@ int main(int argc, char* argv[]) {
                             float ang = (-0.55f + k * (1.10f / (n - 1)));
                             bullets.push_back({boss.x, boss.y + 120.0f, -std::cos(ang) * 440.0f * diff_mult, std::sin(ang) * 320.0f * diff_mult, 1, true, true});
                         }
-                        boss.fire_timer = (enraged ? 1.00f : 1.40f) / diff_mult;
+                        boss.fire_cooldown = (enraged ? 1.00f : 1.40f) / diff_mult;
                         if (sfx_enemylaser) Mix_PlayChannel(-1, sfx_enemylaser, 0);
                     } else if (btype == 3) {
                         // Boss 4: Balloon bomber vertical rain + horizontal barrage
@@ -1127,7 +1127,7 @@ int main(int argc, char* argv[]) {
                         bullets.push_back({boss.x + 120.0f, boss.y + 150.0f, -310.0f * diff_mult, -200.0f, 1, true, true});
                         bullets.push_back({boss.x, boss.y + 110.0f, -540.0f * diff_mult, 0.0f, 1, true, true});
                         if (enraged) bullets.push_back({boss.x, boss.y + 170.0f, -580.0f * diff_mult, 60.0f, 1, true, true});
-                        boss.fire_timer = (enraged ? 0.80f : 1.15f) / diff_mult;
+                        boss.fire_cooldown = (enraged ? 0.80f : 1.15f) / diff_mult;
                         if (sfx_enemymissile) Mix_PlayChannel(-1, sfx_enemymissile, 0);
                     } else {
                         // Boss 5: Fast alien spiral burst
@@ -1136,7 +1136,7 @@ int main(int argc, char* argv[]) {
                             float ang = boss.phase * 1.4f + k * (3.14159f / n) - 1.57f;
                             bullets.push_back({boss.x + 20.0f, boss.y + 125.0f, -std::fabs(std::cos(ang)) * 520.0f * diff_mult - 120.0f, std::sin(ang) * 280.0f * diff_mult, 1, true, true});
                         }
-                        boss.fire_timer = (enraged ? 0.72f : 1.05f) / diff_mult;
+                        boss.fire_cooldown = (enraged ? 0.72f : 1.05f) / diff_mult;
                         if (sfx_enemylaser) Mix_PlayChannel(-1, sfx_enemylaser, 0);
                     }
                 }
@@ -1150,8 +1150,9 @@ int main(int argc, char* argv[]) {
                         spawn_debris_burst(debris, b.x, b.y, 2);
                         if (boss.hp <= 0) {
                             boss.active = false;
-                            if (b.owner == 1 && coop_mode) p2_score += 1000;
-                            else score += 1000;
+                            int bpts = (current_level == 3) ? 5000 : 2000;
+                            if (b.owner == 1 && coop_mode) p2_score += bpts;
+                            else score += bpts;
                             next_boss_score = score + 2500;
                             add_shake(0.5f, 12.0f);
                             screen_flash = 0.35f;
@@ -1220,8 +1221,8 @@ int main(int argc, char* argv[]) {
                 en.phase += dt * 3.0f;
                 en.x += en.vx * dt;
                 en.y += std::sin(en.phase) * 70.0f * dt;
-                en.fire_timer -= dt;
-                if (en.fire_timer <= 0.0f && en.x < SCREEN_W - 80.0f && en.x > 180.0f) {
+                en.fire_cooldown -= dt;
+                if (en.fire_cooldown <= 0.0f && en.x < SCREEN_W - 80.0f && en.x > 180.0f) {
                     if (en.kind >= 1) {
                         float aim_vy = 0.0f;
                         if (en.kind == 2) {
@@ -1233,7 +1234,7 @@ int main(int argc, char* argv[]) {
                         bullets.push_back({en.x - 10.0f, en.y + 24.0f, -430.0f * diff_mult, aim_vy, 1, true, true});
                         if (sfx_enemy_bullet) Mix_PlayChannel(-1, sfx_enemy_bullet, 0);
                     }
-                    en.fire_timer = (1.8f + (std::rand() % 120) / 100.0f) / diff_mult;
+                    en.fire_cooldown = (1.8f + (std::rand() % 120) / 100.0f) / diff_mult;
                 }
                 if (en.x < -140.0f) en.active = false;
 
@@ -1252,7 +1253,8 @@ int main(int argc, char* argv[]) {
                             combo_count++;
                             combo_timer = 2.6f;
                             int mult = std::min(4, 1 + (combo_count / 3));
-                            int pts = (en.kind + 1) * 100 * mult;
+                            int base_pts = (en.kind == 1) ? 500 : ((en.kind == 2) ? 250 : ((en.kind == 0 || en.kind == 3) ? 100 : 200));
+                            int pts = base_pts * mult;
                             if (b.owner == 1 && coop_mode) p2_score += pts;
                             else score += pts;
                             // Avoid Wii U GX2 viewport flicker on every normal enemy kill
@@ -1308,7 +1310,7 @@ int main(int argc, char* argv[]) {
                         banner_text = th_font.loaded() ? Lang::SHIELD_ON.th : Lang::SHIELD_ON.en;
                     } else {
                         // Exact _fp2player_setweapon (Platypus2.RWG 0x017830): reset cooldown on switch, +599f capped at 2969f
-                        if (pu.kind != weapon_mode) fire_timer = 0.0f;
+                        if (pu.kind != weapon_mode) fire_cooldown = 0.0f;
                         weapon_mode = pu.kind;
                         weapon_timer = std::min(weapon_timer + (599.0f / 60.0f), (2969.0f / 60.0f));
                         if (pu.kind == 1) banner_text = th_font.loaded() ? "ได้ปืน 3 ทาง!" : "3-WAY SPREAD!";
