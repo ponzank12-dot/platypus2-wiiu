@@ -58,8 +58,6 @@ static std::string asset_path(const std::string& rel) {
     return g_base_dir + rel;
 }
 
-// Color-keys any RGB (non-alpha) BMP/PNG using the exact top-left pixel (0,0).
-// Handles Platypus 2's (248,248,248) off-white, (0,0,0) black, and (255,0,255) magenta.
 static SDL_Texture* load_sprite(SDL_Renderer* r, const std::string& rel, bool key_top_left = true) {
     std::string full = asset_path(rel);
     SDL_Surface* raw = IMG_Load(full.c_str());
@@ -104,22 +102,31 @@ static Mix_Music* load_bgm(const std::string& rel) {
     return Mix_LoadMUS(asset_path(rel).c_str());
 }
 
-static void draw_sky_and_sea(SDL_Renderer* r) {
+static void draw_sky_and_sea(SDL_Renderer* r, int level_idx) {
     const int sky_h = SCREEN_H - 190;
+    // Slight palette variation per level (1..5)
+    const Uint8 top_r[5] = { 92,  70, 120,  40,  30};
+    const Uint8 top_g[5] = { 68, 120,  55,  50,  22};
+    const Uint8 top_b[5] = {240, 210, 170, 150,  85};
+    const Uint8 bot_r[5] = {125, 165, 240, 120,  90};
+    const Uint8 bot_g[5] = {215, 230, 185, 165, 120};
+    const Uint8 bot_b[5] = {252, 240, 140, 210, 180};
+    int k = level_idx % 5;
+
     for (int y = 0; y < sky_h; y += 8) {
         float t = static_cast<float>(y) / static_cast<float>(sky_h);
-        Uint8 cr = static_cast<Uint8>(92  * (1.0f - t) + 125 * t);
-        Uint8 cg = static_cast<Uint8>(68  * (1.0f - t) + 215 * t);
-        Uint8 cb = static_cast<Uint8>(240 * (1.0f - t) + 252 * t);
+        Uint8 cr = static_cast<Uint8>(top_r[k] * (1.0f - t) + bot_r[k] * t);
+        Uint8 cg = static_cast<Uint8>(top_g[k] * (1.0f - t) + bot_g[k] * t);
+        Uint8 cb = static_cast<Uint8>(top_b[k] * (1.0f - t) + bot_b[k] * t);
         SDL_SetRenderDrawColor(r, cr, cg, cb, 255);
         SDL_Rect band{0, y, SCREEN_W, 8};
         SDL_RenderFillRect(r, &band);
     }
     for (int y = sky_h; y < SCREEN_H; y += 8) {
         float t = static_cast<float>(y - sky_h) / 190.0f;
-        Uint8 cr = static_cast<Uint8>(40 * (1.0f - t) + 16 * t);
-        Uint8 cg = static_cast<Uint8>(98 * (1.0f - t) + 46 * t);
-        Uint8 cb = static_cast<Uint8>(185 * (1.0f - t) + 120 * t);
+        Uint8 cr = static_cast<Uint8>(40 * (1.0f - t) + 14 * t);
+        Uint8 cg = static_cast<Uint8>(98 * (1.0f - t) + 40 * t);
+        Uint8 cb = static_cast<Uint8>(185 * (1.0f - t) + 112 * t);
         SDL_SetRenderDrawColor(r, cr, cg, cb, 255);
         SDL_Rect band{0, y, SCREEN_W, 8};
         SDL_RenderFillRect(r, &band);
@@ -157,14 +164,26 @@ struct Enemy {
     bool active;
 };
 
+struct Boss {
+    bool active = false;
+    float x = 0.0f, y = 0.0f;
+    float phase = 0.0f;
+    float fire_timer = 1.0f;
+    int hp = 40;
+    int max_hp = 40;
+};
+
 struct PowerUp {
     float x, y, vx;
     int kind;
     bool active;
 };
 
-struct Explosion {
-    float x, y, timer;
+struct DebrisParticle {
+    float x, y, vx, vy;
+    double angle, spin;
+    float life, max_life;
+    int tex_idx;
     bool active;
 };
 
@@ -249,6 +268,39 @@ static bool rects_overlap(float ax, float ay, float aw, float ah,
     return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
 }
 
+static void spawn_debris_burst(std::vector<DebrisParticle>& debris, float cx, float cy, int count) {
+    for (int i = 0; i < count; ++i) {
+        float ang = static_cast<float>(std::rand() % 628) / 100.0f;
+        float spd = 90.0f + static_cast<float>(std::rand() % 240);
+        debris.push_back({
+            cx, cy,
+            std::cos(ang) * spd,
+            std::sin(ang) * spd - 100.0f,
+            static_cast<double>(std::rand() % 360),
+            static_cast<double>((std::rand() % 400) - 200),
+            0.75f + static_cast<float>(std::rand() % 35) / 100.0f,
+            1.0f,
+            std::rand() % 4,
+            true
+        });
+    }
+}
+
+static std::string format_score_padded(int score) {
+    char buf[16];
+    std::snprintf(buf, sizeof(buf), "%08d", score);
+    return std::string(buf);
+}
+
+static std::string format_timer(float secs) {
+    int total = static_cast<int>(secs);
+    int m = total / 60;
+    int s = total % 60;
+    char buf[16];
+    std::snprintf(buf, sizeof(buf), "%02d:%02d", m, s);
+    return std::string(buf);
+}
+
 int main(int argc, char* argv[]) {
     (void)argc;
     (void)argv;
@@ -271,6 +323,7 @@ int main(int argc, char* argv[]) {
     SDL_Renderer* ren = SDL_CreateRenderer(win, -1,
         SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
 
+    // Background parallax layers (dynamically swapped per level)
     SDL_Texture* tex_layer_far  = load_sprite(ren, "data/layers/dune1-3.bmp", true);
     SDL_Texture* tex_layer_mid  = load_sprite(ren, "data/layers/dune1-1.bmp", true);
     SDL_Texture* tex_layer_near = load_sprite(ren, "data/layers/dune1-2.bmp", true);
@@ -290,6 +343,15 @@ int main(int argc, char* argv[]) {
         load_sprite(ren, "data/enemies/saucer.bmp", true),
         load_sprite(ren, "data/enemies/bomber1.bmp", true),
         load_sprite(ren, "data/enemies/gunship.bmp", true)
+    };
+    SDL_Texture* tex_boss1 = load_sprite(ren, "data/enemies/boss1-1.bmp", true);
+
+    // Real claymation explosion debris pieces (84x44, magenta color-key)
+    SDL_Texture* tex_debris[4] = {
+        load_sprite(ren, "data/gfx/debris1-1.png", true),
+        load_sprite(ren, "data/gfx/debris2-1.png", true),
+        load_sprite(ren, "data/gfx/debris3-1.png", true),
+        load_sprite(ren, "data/gfx/debris4-1.png", true)
     };
 
     Mix_Music* bgm_title = load_bgm("music/title.ogg");
@@ -322,6 +384,8 @@ int main(int argc, char* argv[]) {
     int current_level = 0;
     std::size_t script_idx = 0;
     float script_wait_frames = 0.0f;
+    float level_elapsed = 0.0f;
+    int next_boss_score = 2500;
 
     float px = 140.0f, py = SCREEN_H * 0.5f - 36.0f;
     int lives = 3;
@@ -339,12 +403,25 @@ int main(int argc, char* argv[]) {
     std::vector<Bullet> bullets;
     std::vector<Enemy> enemies;
     std::vector<PowerUp> powerups;
-    std::vector<Explosion> explosions;
+    std::vector<DebrisParticle> debris;
+    Boss boss;
+
+    auto load_level_bg = [&](int lvl_idx) {
+        int n = (lvl_idx % 5) + 1;
+        SDL_Texture* f = load_sprite(ren, "data/layers/dune" + std::to_string(n) + "-3.bmp", true);
+        SDL_Texture* m = load_sprite(ren, "data/layers/dune" + std::to_string(n) + "-1.bmp", true);
+        SDL_Texture* nr = load_sprite(ren, "data/layers/dune" + std::to_string(n) + "-2.bmp", true);
+        if (f) { if (tex_layer_far) SDL_DestroyTexture(tex_layer_far); tex_layer_far = f; }
+        if (m) { if (tex_layer_mid) SDL_DestroyTexture(tex_layer_mid); tex_layer_mid = m; }
+        if (nr) { if (tex_layer_near) SDL_DestroyTexture(tex_layer_near); tex_layer_near = nr; }
+    };
 
     auto start_level = [&](int lvl_idx) {
         current_level = lvl_idx % 5;
         script_idx = 0;
         script_wait_frames = 30.0f;
+        level_elapsed = 0.0f;
+        load_level_bg(current_level);
         if (bgm_levels[current_level]) Mix_PlayMusic(bgm_levels[current_level], -1);
     };
 
@@ -353,15 +430,17 @@ int main(int argc, char* argv[]) {
         py = SCREEN_H * 0.5f - 36.0f;
         lives = 3;
         score = 0;
+        next_boss_score = 2500;
         weapon_mode = 0;
         weapon_timer = 0.0f;
         fire_cooldown = 0.0f;
         invuln_timer = 1.5f;
         fallback_spawn_timer = 1.2f;
+        boss = Boss{};
         bullets.clear();
         enemies.clear();
         powerups.clear();
-        explosions.clear();
+        debris.clear();
         start_level(0);
         state = GameState::PLAYING;
     };
@@ -391,6 +470,7 @@ int main(int argc, char* argv[]) {
         if (state == GameState::TITLE || state == GameState::GAME_OVER) {
             if (in.start_pressed) reset_game();
         } else if (state == GameState::PLAYING) {
+            level_elapsed += dt;
             const float speed = 440.0f;
             px += in.move_x * speed * dt;
             py += in.move_y * speed * dt;
@@ -423,57 +503,113 @@ int main(int argc, char* argv[]) {
                 if (sfx_bullet) Mix_PlayChannel(-1, sfx_bullet, 0);
             }
 
-            const auto& script = levels[current_level];
-            if (!script.empty()) {
-                script_wait_frames -= dt * 60.0f;
-                int guard = 0;
-                while (script_wait_frames <= 0.0f && guard < 16) {
-                    guard++;
-                    if (script_idx >= script.size()) {
-                        start_level(current_level + 1);
-                        break;
-                    }
-                    const LevelEvent& ev = script[script_idx++];
-                    int delay = ev.frame_or_time;
-                    if (delay > 0 && delay <= 600) {
-                        script_wait_frames += static_cast<float>(delay) * 0.65f;
-                    }
-                    if (ev.type_id == 21 || ev.type_id == 22) {
-                        int kind = std::abs(ev.p[0]) % 3;
-                        float spawn_y = 70.0f + static_cast<float>(std::rand() % (SCREEN_H - 180));
-                        if (ev.p[2] > 40 && ev.p[2] < SCREEN_H - 100) spawn_y = static_cast<float>(ev.p[2]);
-                        int count = (ev.type_id == 22) ? 2 : 1;
-                        for (int c = 0; c < count; ++c) {
-                            int hp = (kind == 2) ? 3 : (kind == 1 ? 2 : 1);
-                            float evx = -210.0f - (kind * 35.0f) - (current_level * 15.0f);
-                            enemies.push_back({
-                                SCREEN_W + 40.0f + c * 90.0f,
-                                spawn_y + (c * 34.0f - (count > 1 ? 17.0f : 0.0f)),
-                                evx, 0.0f, hp, kind,
-                                static_cast<float>(std::rand() % 628) / 100.0f,
-                                1.2f + (std::rand() % 180) / 100.0f,
-                                true
-                            });
+            // Trigger Boss encounter every 2,500 points
+            if (!boss.active && score >= next_boss_score) {
+                boss.active = true;
+                boss.x = SCREEN_W + 60.0f;
+                boss.y = SCREEN_H * 0.5f - 130.0f;
+                boss.phase = 0.0f;
+                boss.fire_timer = 1.2f;
+                boss.max_hp = 35 + current_level * 15;
+                boss.hp = boss.max_hp;
+            }
+
+            // Wave spawning when boss is not active
+            if (!boss.active) {
+                const auto& script = levels[current_level];
+                if (!script.empty()) {
+                    script_wait_frames -= dt * 60.0f;
+                    int guard = 0;
+                    while (script_wait_frames <= 0.0f && guard < 16) {
+                        guard++;
+                        if (script_idx >= script.size()) {
+                            boss.active = true;
+                            boss.x = SCREEN_W + 60.0f;
+                            boss.y = SCREEN_H * 0.5f - 130.0f;
+                            boss.max_hp = 35 + current_level * 15;
+                            boss.hp = boss.max_hp;
+                            break;
                         }
-                        fallback_spawn_timer = 1.8f;
+                        const LevelEvent& ev = script[script_idx++];
+                        int delay = ev.frame_or_time;
+                        if (delay > 0 && delay <= 600) {
+                            script_wait_frames += static_cast<float>(delay) * 0.65f;
+                        }
+                        if (ev.type_id == 21 || ev.type_id == 22) {
+                            int kind = std::abs(ev.p[0]) % 3;
+                            float spawn_y = 70.0f + static_cast<float>(std::rand() % (SCREEN_H - 180));
+                            if (ev.p[2] > 40 && ev.p[2] < SCREEN_H - 100) spawn_y = static_cast<float>(ev.p[2]);
+                            int count = (ev.type_id == 22) ? 2 : 1;
+                            for (int c = 0; c < count; ++c) {
+                                int hp = (kind == 2) ? 3 : (kind == 1 ? 2 : 1);
+                                float evx = -210.0f - (kind * 35.0f) - (current_level * 15.0f);
+                                enemies.push_back({
+                                    SCREEN_W + 40.0f + c * 90.0f,
+                                    spawn_y + (c * 34.0f - (count > 1 ? 17.0f : 0.0f)),
+                                    evx, 0.0f, hp, kind,
+                                    static_cast<float>(std::rand() % 628) / 100.0f,
+                                    1.2f + (std::rand() % 180) / 100.0f,
+                                    true
+                                });
+                            }
+                            fallback_spawn_timer = 1.8f;
+                        }
+                    }
+                }
+
+                fallback_spawn_timer -= dt;
+                if (fallback_spawn_timer <= 0.0f) {
+                    int kind = std::rand() % 3;
+                    float spawn_y = 80.0f + (std::rand() % (SCREEN_H - 200));
+                    int hp = (kind == 2) ? 3 : (kind == 1 ? 2 : 1);
+                    enemies.push_back({
+                        SCREEN_W + 40.0f, spawn_y,
+                        -220.0f - kind * 30.0f, 0.0f, hp, kind,
+                        static_cast<float>(std::rand() % 628) / 100.0f,
+                        1.5f, true
+                    });
+                    fallback_spawn_timer = 1.4f;
+                }
+            }
+
+            // Update Boss
+            if (boss.active) {
+                boss.phase += dt * 1.8f;
+                if (boss.x > SCREEN_W - 310.0f) {
+                    boss.x -= 140.0f * dt;
+                } else {
+                    boss.y = (SCREEN_H * 0.5f - 138.0f) + std::sin(boss.phase) * 150.0f;
+                }
+                boss.fire_timer -= dt;
+                if (boss.fire_timer <= 0.0f) {
+                    bullets.push_back({boss.x, boss.y + 80.0f,  -460.0f,  -90.0f, true, true});
+                    bullets.push_back({boss.x, boss.y + 130.0f, -480.0f,    0.0f, true, true});
+                    bullets.push_back({boss.x, boss.y + 180.0f, -460.0f,   90.0f, true, true});
+                    if (sfx_enemy_bullet) Mix_PlayChannel(-1, sfx_enemy_bullet, 0);
+                    boss.fire_timer = 1.35f;
+                }
+
+                for (auto& b : bullets) {
+                    if (!b.active || b.from_enemy) continue;
+                    if (rects_overlap(b.x, b.y, 44, 18, boss.x + 20, boss.y + 20, 210, 230)) {
+                        b.active = false;
+                        boss.hp--;
+                        spawn_debris_burst(debris, b.x, b.y, 2);
+                        if (boss.hp <= 0) {
+                            boss.active = false;
+                            score += 1000;
+                            next_boss_score = score + 2500;
+                            spawn_debris_burst(debris, boss.x + 120.0f, boss.y + 120.0f, 24);
+                            if (sfx_expl[2]) Mix_PlayChannel(-1, sfx_expl[2], 0);
+                            if (sfx_expl[0]) Mix_PlayChannel(-1, sfx_expl[0], 0);
+                            start_level(current_level + 1);
+                            break;
+                        }
                     }
                 }
             }
 
-            fallback_spawn_timer -= dt;
-            if (fallback_spawn_timer <= 0.0f) {
-                int kind = std::rand() % 3;
-                float spawn_y = 80.0f + (std::rand() % (SCREEN_H - 200));
-                int hp = (kind == 2) ? 3 : (kind == 1 ? 2 : 1);
-                enemies.push_back({
-                    SCREEN_W + 40.0f, spawn_y,
-                    -220.0f - kind * 30.0f, 0.0f, hp, kind,
-                    static_cast<float>(std::rand() % 628) / 100.0f,
-                    1.5f, true
-                });
-                fallback_spawn_timer = 1.4f;
-            }
-
+            // Update bullets
             for (auto& b : bullets) {
                 if (!b.active) continue;
                 b.x += b.vx * dt;
@@ -484,7 +620,7 @@ int main(int argc, char* argv[]) {
                 if (b.from_enemy && invuln_timer <= 0.0f &&
                     rects_overlap(b.x, b.y, 18, 14, px + 14, py + 12, 74, 44)) {
                     b.active = false;
-                    explosions.push_back({px + 20.0f, py + 10.0f, 0.45f, true});
+                    spawn_debris_burst(debris, px + 40.0f, py + 30.0f, 10);
                     if (sfx_expl[0]) Mix_PlayChannel(-1, sfx_expl[0], 0);
                     lives--;
                     invuln_timer = 2.0f;
@@ -495,6 +631,7 @@ int main(int argc, char* argv[]) {
                 }
             }
 
+            // Update enemies
             for (auto& en : enemies) {
                 if (!en.active) continue;
                 en.phase += dt * 3.0f;
@@ -521,7 +658,7 @@ int main(int argc, char* argv[]) {
                         if (en.hp <= 0) {
                             en.active = false;
                             score += (en.kind + 1) * 100;
-                            explosions.push_back({en.x + 12.0f, en.y, 0.35f, true});
+                            spawn_debris_burst(debris, en.x + ew * 0.5f, en.y + eh * 0.5f, 8);
                             int s_idx = std::rand() % 3;
                             if (sfx_expl[s_idx]) Mix_PlayChannel(-1, sfx_expl[s_idx], 0);
                             if ((std::rand() % 100) < 18) {
@@ -535,7 +672,7 @@ int main(int argc, char* argv[]) {
                 if (en.active && invuln_timer <= 0.0f &&
                     rects_overlap(px + 12, py + 12, 76, 44, en.x + 8, en.y + 8, ew - 16, eh - 16)) {
                     en.active = false;
-                    explosions.push_back({px + 20.0f, py + 10.0f, 0.45f, true});
+                    spawn_debris_burst(debris, px + 40.0f, py + 30.0f, 10);
                     if (sfx_expl[0]) Mix_PlayChannel(-1, sfx_expl[0], 0);
                     lives--;
                     invuln_timer = 2.0f;
@@ -546,6 +683,7 @@ int main(int argc, char* argv[]) {
                 }
             }
 
+            // Update power-ups
             for (auto& pu : powerups) {
                 if (!pu.active) continue;
                 pu.x += pu.vx * dt;
@@ -561,15 +699,19 @@ int main(int argc, char* argv[]) {
                 }
             }
 
-            for (auto& ex : explosions) {
-                if (!ex.active) continue;
-                ex.timer -= dt;
-                if (ex.timer <= 0.0f) ex.active = false;
+            // Update clay debris physics
+            for (auto& d : debris) {
+                if (!d.active) continue;
+                d.x += d.vx * dt;
+                d.y += d.vy * dt;
+                d.vy += 420.0f * dt; // gravity
+                d.angle += d.spin * dt;
+                d.life -= dt;
+                if (d.life <= 0.0f) d.active = false;
             }
         }
 
-        draw_sky_and_sea(ren);
-
+        draw_sky_and_sea(ren, current_level);
         draw_scrolling_layer(ren, tex_layer_far,  bg_scroll * 0.25f, SCREEN_H - 460, 320);
         draw_scrolling_layer(ren, tex_layer_mid,  bg_scroll * 0.65f, SCREEN_H - 300, 210);
         draw_scrolling_layer(ren, tex_layer_near, bg_scroll * 1.15f, SCREEN_H - 130, 120);
@@ -584,60 +726,57 @@ int main(int argc, char* argv[]) {
             if ((SDL_GetTicks() / 500) % 2 == 0) {
                 draw_text_centered(ren, "PRESS A OR + TO START", SCREEN_W, 450, 4, 255, 255, 255);
             }
-            draw_text_centered(ren, "V0.4 ASSETS:" + std::to_string(g_loaded_assets) + "/13", SCREEN_W, 635, 3,
-                               g_loaded_assets > 0 ? 180 : 255,
-                               g_loaded_assets > 0 ? 255 : 120,
-                               140);
+            draw_text_centered(ren, "V0.5 ASSETS:" + std::to_string(g_loaded_assets), SCREEN_W, 635, 3, 180, 255, 140);
         } else {
+            // Player
             bool visible = (invuln_timer <= 0.0f) || ((static_cast<int>(invuln_timer * 10) % 2) == 0);
             if (visible && state == GameState::PLAYING) {
                 int pframe = static_cast<int>(anim_timer) % 3;
                 SDL_Texture* pt = tex_player[pframe] ? tex_player[pframe] : tex_player[0];
                 SDL_Rect src{player_tilt * 60, 0, 60, 49};
                 SDL_Rect dst{static_cast<int>(px), static_cast<int>(py), 102, 83};
-                if (pt) {
-                    SDL_RenderCopy(ren, pt, &src, &dst);
-                } else {
+                if (pt) SDL_RenderCopy(ren, pt, &src, &dst);
+                else {
                     SDL_SetRenderDrawColor(ren, 90, 220, 255, 255);
                     SDL_RenderFillRect(ren, &dst);
                 }
             }
 
+            // Bullets
             for (const auto& b : bullets) {
                 if (!b.active) continue;
                 if (b.from_enemy) {
                     int ef = static_cast<int>(anim_timer) % 16;
                     SDL_Rect src{ef * 15, 0, 15, 12};
                     SDL_Rect dst{static_cast<int>(b.x), static_cast<int>(b.y), 24, 19};
-                    if (tex_enemy_bullet) {
-                        SDL_RenderCopy(ren, tex_enemy_bullet, &src, &dst);
-                    } else {
+                    if (tex_enemy_bullet) SDL_RenderCopy(ren, tex_enemy_bullet, &src, &dst);
+                    else {
                         SDL_SetRenderDrawColor(ren, 255, 80, 80, 255);
                         SDL_RenderFillRect(ren, &dst);
                     }
                 } else {
                     SDL_Rect src{0, 0, 37, 16};
                     SDL_Rect dst{static_cast<int>(b.x), static_cast<int>(b.y), 52, 22};
-                    if (tex_bullet) {
-                        SDL_RenderCopy(ren, tex_bullet, &src, &dst);
-                    } else {
+                    if (tex_bullet) SDL_RenderCopy(ren, tex_bullet, &src, &dst);
+                    else {
                         SDL_SetRenderDrawColor(ren, 255, 240, 90, 255);
                         SDL_RenderFillRect(ren, &dst);
                     }
                 }
             }
 
+            // Power-ups
             for (const auto& pu : powerups) {
                 if (!pu.active) continue;
                 SDL_Rect dst{static_cast<int>(pu.x), static_cast<int>(pu.y), 48, 58};
-                if (tex_crate) {
-                    SDL_RenderCopy(ren, tex_crate, nullptr, &dst);
-                } else {
-                    SDL_SetRenderDrawColor(ren, pu.kind == 0 ? 80 : 255, 230, 80, 255);
+                if (tex_crate) SDL_RenderCopy(ren, tex_crate, nullptr, &dst);
+                else {
+                    SDL_SetRenderDrawColor(ren, 255, 230, 80, 255);
                     SDL_RenderFillRect(ren, &dst);
                 }
             }
 
+            // Enemies
             for (const auto& en : enemies) {
                 if (!en.active) continue;
                 SDL_Rect src{0, 0, 60, 35};
@@ -654,39 +793,66 @@ int main(int argc, char* argv[]) {
                     dst = {static_cast<int>(en.x), static_cast<int>(en.y), 112, 106};
                 }
                 SDL_Texture* et = tex_enemy[en.kind];
-                if (et) {
-                    SDL_RenderCopy(ren, et, &src, &dst);
-                } else {
+                if (et) SDL_RenderCopy(ren, et, &src, &dst);
+                else {
                     SDL_SetRenderDrawColor(ren, 240, 80, 90, 255);
                     SDL_RenderFillRect(ren, &dst);
                 }
             }
 
-            for (const auto& ex : explosions) {
-                if (!ex.active) continue;
-                int sz = static_cast<int>(40 + (0.45f - ex.timer) * 160);
-                SDL_SetRenderDrawColor(ren, 255, 160, 40, 220);
-                SDL_Rect xr{static_cast<int>(ex.x), static_cast<int>(ex.y), sz, sz};
-                SDL_RenderFillRect(ren, &xr);
+            // Boss + HP bar
+            if (boss.active) {
+                SDL_Rect dst{static_cast<int>(boss.x), static_cast<int>(boss.y), 259, 277};
+                if (tex_boss1) SDL_RenderCopy(ren, tex_boss1, nullptr, &dst);
+                else {
+                    SDL_SetRenderDrawColor(ren, 200, 60, 120, 255);
+                    SDL_RenderFillRect(ren, &dst);
+                }
+                int bar_w = 420;
+                int fill_w = static_cast<int>(static_cast<float>(boss.hp) / static_cast<float>(boss.max_hp) * bar_w);
+                SDL_SetRenderDrawColor(ren, 40, 20, 20, 200);
+                SDL_Rect bg_bar{SCREEN_W / 2 - bar_w / 2, 74, bar_w, 16};
+                SDL_RenderFillRect(ren, &bg_bar);
+                SDL_SetRenderDrawColor(ren, 255, 70, 70, 255);
+                SDL_Rect fg_bar{SCREEN_W / 2 - bar_w / 2, 74, fill_w, 16};
+                SDL_RenderFillRect(ren, &fg_bar);
             }
 
-            for (int i = 0; i < lives; ++i) {
-                SDL_Rect hr{28 + i * 48, 24, 38, 38};
-                if (tex_heart) {
-                    SDL_RenderCopy(ren, tex_heart, nullptr, &hr);
+            // Flying clay debris particles
+            for (const auto& d : debris) {
+                if (!d.active) continue;
+                SDL_Texture* dt_tex = tex_debris[d.tex_idx % 4];
+                if (dt_tex) {
+                    Uint8 alpha = static_cast<Uint8>(255.0f * (d.life / d.max_life));
+                    SDL_SetTextureAlphaMod(dt_tex, alpha);
+                    SDL_Rect dst{static_cast<int>(d.x - 24), static_cast<int>(d.y - 12), 48, 25};
+                    SDL_RenderCopyEx(ren, dt_tex, nullptr, &dst, d.angle, nullptr, SDL_FLIP_NONE);
                 } else {
+                    SDL_SetRenderDrawColor(ren, 255, 160, 40, 220);
+                    SDL_Rect dst{static_cast<int>(d.x), static_cast<int>(d.y), 18, 18};
+                    SDL_RenderFillRect(ren, &dst);
+                }
+            }
+
+            // HUD (PC-style padded score at top-left, timer top-center, hearts bottom-left)
+            draw_text(ren, format_score_padded(score), 36, 22, 4, 255, 195, 50);
+            draw_text_centered(ren, format_timer(level_elapsed), SCREEN_W, 24, 4, 255, 255, 255);
+            draw_text(ren, "LV:" + std::to_string(current_level + 1), SCREEN_W - 140, 24, 4, 255, 255, 255);
+            if (weapon_mode == 1) draw_text(ren, "RAPID", 280, 28, 3, 90, 240, 255);
+            else if (weapon_mode == 2) draw_text(ren, "3-WAY", 280, 28, 3, 255, 180, 60);
+
+            for (int i = 0; i < lives; ++i) {
+                SDL_Rect hr{36 + i * 48, SCREEN_H - 64, 38, 38};
+                if (tex_heart) SDL_RenderCopy(ren, tex_heart, nullptr, &hr);
+                else {
                     SDL_SetRenderDrawColor(ren, 255, 70, 90, 255);
                     SDL_RenderFillRect(ren, &hr);
                 }
             }
-            draw_text(ren, "LV:" + std::to_string(current_level + 1), 220, 28, 3, 255, 255, 255);
-            draw_text(ren, "SCORE:" + std::to_string(score), 940, 28, 3, 255, 230, 90);
-            if (weapon_mode == 1) draw_text(ren, "RAPID", 560, 28, 3, 90, 240, 255);
-            else if (weapon_mode == 2) draw_text(ren, "3-WAY", 560, 28, 3, 255, 180, 60);
 
             if (state == GameState::GAME_OVER) {
                 draw_text_centered(ren, "GAME OVER", SCREEN_W, SCREEN_H / 2 - 60, 7, 255, 70, 70);
-                draw_text_centered(ren, "SCORE:" + std::to_string(score), SCREEN_W, SCREEN_H / 2 + 20, 4, 255, 230, 90);
+                draw_text_centered(ren, format_score_padded(score), SCREEN_W, SCREEN_H / 2 + 20, 4, 255, 230, 90);
                 if ((SDL_GetTicks() / 500) % 2 == 0) {
                     draw_text_centered(ren, "PRESS A OR + TO RETRY", SCREEN_W, SCREEN_H / 2 + 90, 3, 255, 255, 255);
                 }
@@ -715,6 +881,8 @@ int main(int argc, char* argv[]) {
     if (tex_bullet)       SDL_DestroyTexture(tex_bullet);
     if (tex_enemy_bullet) SDL_DestroyTexture(tex_enemy_bullet);
     for (int i = 0; i < 3; ++i) if (tex_enemy[i]) SDL_DestroyTexture(tex_enemy[i]);
+    if (tex_boss1)        SDL_DestroyTexture(tex_boss1);
+    for (int i = 0; i < 4; ++i) if (tex_debris[i]) SDL_DestroyTexture(tex_debris[i]);
 
     SDL_DestroyRenderer(ren);
     SDL_DestroyWindow(win);
