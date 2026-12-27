@@ -31,8 +31,8 @@ $(TARGET).elf: build/main.o
 $(TARGET).rpx: $(TARGET).elf
 	$(ELF2RPL) $(TARGET).elf $(TARGET).rpx
 
-$(TARGET).wuhb: $(TARGET).rpx
-	$(WUHBTOOL) $(TARGET).rpx $(TARGET).wuhb --name="$(APP_NAME)" --short-name="$(APP_SHORTNAME)" --author="$(APP_AUTHOR)"
+$(TARGET).wuhb: $(TARGET).rpx assets/icon.png assets/tv.png assets/drc.png
+	$(WUHBTOOL) $(TARGET).rpx $(TARGET).wuhb --name="$(APP_NAME)" --short-name="$(APP_SHORTNAME)" --author="$(APP_AUTHOR)" --icon=assets/icon.png --tv-image=assets/tv.png --drc-image=assets/drc.png
 
 clean:
 	rm -rf build $(TARGET).elf $(TARGET).rpx $(TARGET).wuhb
