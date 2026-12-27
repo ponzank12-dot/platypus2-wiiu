@@ -3,23 +3,42 @@
 #include <SDL_ttf.h>
 #include <string>
 
-// Centralized UI strings (Thai UTF-8 + English fallback when font_th.ttf is missing)
 struct UiText {
     const char* th;
     const char* en;
 };
 
 namespace Lang {
-    inline constexpr UiText PRESS_START = { "กด A หรือ + เพื่อเริ่มเกม", "PRESS A OR + TO START" };
-    inline constexpr UiText LEVEL       = { "ด่าน", "LV" };
-    inline constexpr UiText SCORE       = { "คะแนน", "SCORE" };
-    inline constexpr UiText RAPID       = { "ปืนรัว", "RAPID" };
-    inline constexpr UiText THREE_WAY   = { "ปืน 3 ทาง", "3-WAY" };
-    inline constexpr UiText BOSS        = { "บอส!", "BOSS!" };
-    inline constexpr UiText GAME_OVER   = { "จบเกม", "GAME OVER" };
-    inline constexpr UiText RETRY       = { "กด A หรือ + เพื่อเล่นใหม่", "PRESS A OR + TO RETRY" };
-    inline constexpr UiText FONT_OK     = { "โหมดภาษาไทยพร้อมใช้งาน (v0.6)", "V0.6 THAI FONT OK" };
-    inline constexpr UiText FONT_MISS   = { "V0.6 (ใส่ font_th.ttf เพื่อเปิดภาษาไทย)", "V0.6 ADD font_th.ttf FOR THAI" };
+    // Title menu
+    inline constexpr UiText MENU_START      = { "เริ่มเกม", "START GAME" };
+    inline constexpr UiText MENU_DIFF       = { "ความยาก", "DIFFICULTY" };
+    inline constexpr UiText DIFF_EASY       = { "ง่าย", "EASY" };
+    inline constexpr UiText DIFF_NORMAL     = { "ปกติ", "NORMAL" };
+    inline constexpr UiText DIFF_HARD       = { "ยาก", "HARD" };
+    inline constexpr UiText MENU_MUSIC      = { "เสียงเพลง", "MUSIC" };
+    inline constexpr UiText ON              = { "เปิด", "ON" };
+    inline constexpr UiText OFF             = { "ปิด", "OFF" };
+    inline constexpr UiText MENU_EXIT       = { "ออกเกม", "EXIT" };
+
+    // Ship select
+    inline constexpr UiText SHIP_TITLE      = { "เลือกแบบอาวุธยาน", "SELECT SHIP CONFIG" };
+    inline constexpr UiText SHIP_TYPE[4]    = {
+        { "แบบที่ 1: กระสุนคู่",       "TYPE-1: TWIN SHOT" },
+        { "แบบที่ 2: กระสุน 3 ทาง",    "TYPE-2: 3-WAY SPREAD" },
+        { "แบบที่ 3: ยิงรัว",          "TYPE-3: RAPID FIRE" },
+        { "แบบที่ 4: กระสุนพลังสูง",   "TYPE-4: HEAVY PULSE" }
+    };
+    inline constexpr UiText SHIP_HINT       = { "ขึ้น/ลง: เลือก   A: เข้าเล่น   B: กลับ", "UP/DOWN: SELECT  A: PLAY  B: BACK" };
+
+    // HUD / Gameplay
+    inline constexpr UiText LEVEL           = { "ด่าน", "LV" };
+    inline constexpr UiText SCORE           = { "คะแนน", "SCORE" };
+    inline constexpr UiText RAPID           = { "ปืนรัว", "RAPID" };
+    inline constexpr UiText THREE_WAY       = { "ปืน 3 ทาง", "3-WAY" };
+    inline constexpr UiText HEAVY           = { "ปืนหนัก", "HEAVY" };
+    inline constexpr UiText BOSS            = { "บอส!", "BOSS!" };
+    inline constexpr UiText GAME_OVER       = { "จบเกม", "GAME OVER" };
+    inline constexpr UiText RETRY           = { "กด A หรือ + เพื่อเล่นใหม่", "PRESS A OR + TO RETRY" };
 }
 
 struct ThaiFont {
@@ -31,9 +50,9 @@ struct ThaiFont {
 
     void load(const std::string& path) {
         close();
-        big = TTF_OpenFont(path.c_str(), 52);
-        med = TTF_OpenFont(path.c_str(), 30);
-        sm  = TTF_OpenFont(path.c_str(), 22);
+        big = TTF_OpenFont(path.c_str(), 48);
+        med = TTF_OpenFont(path.c_str(), 28);
+        sm  = TTF_OpenFont(path.c_str(), 20);
     }
 
     void close() {
@@ -45,8 +64,7 @@ struct ThaiFont {
     void draw(SDL_Renderer* r, TTF_Font* f, const std::string& utf8,
               int x, int y, SDL_Color col, bool center_x = false, int screen_w = 1280) const {
         if (!f || utf8.empty()) return;
-        // Subtle drop shadow for readability over bright clay skies
-        SDL_Color shadow{12, 16, 28, 220};
+        SDL_Color shadow{12, 16, 28, 230};
         SDL_Surface* sh = TTF_RenderUTF8_Blended(f, utf8.c_str(), shadow);
         SDL_Surface* fg = TTF_RenderUTF8_Blended(f, utf8.c_str(), col);
         if (!fg) {
