@@ -1,6 +1,7 @@
 #include <SDL.h>
 #include <SDL_image.h>
 #include <SDL_mixer.h>
+#include <SDL_ttf.h>
 
 #ifdef __WIIU__
 #include <whb/proc.h>
@@ -10,6 +11,7 @@
 
 #include "level_loader.hpp"
 #include "font5x7.hpp"
+#include "lang_th.hpp"
 
 #include <cmath>
 #include <cstdint>
@@ -104,7 +106,6 @@ static Mix_Music* load_bgm(const std::string& rel) {
 
 static void draw_sky_and_sea(SDL_Renderer* r, int level_idx) {
     const int sky_h = SCREEN_H - 190;
-    // Slight palette variation per level (1..5)
     const Uint8 top_r[5] = { 92,  70, 120,  40,  30};
     const Uint8 top_g[5] = { 68, 120,  55,  50,  22};
     const Uint8 top_b[5] = {240, 210, 170, 150,  85};
@@ -315,6 +316,7 @@ int main(int argc, char* argv[]) {
 
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO) < 0) return 1;
     IMG_Init(IMG_INIT_PNG | IMG_INIT_JPG);
+    TTF_Init();
     Mix_OpenAudio(44100, MIX_DEFAULT_FORMAT, 2, 2048);
 
     SDL_Window* win = SDL_CreateWindow("Platypus 2 Wii U",
@@ -323,7 +325,22 @@ int main(int argc, char* argv[]) {
     SDL_Renderer* ren = SDL_CreateRenderer(win, -1,
         SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
 
-    // Background parallax layers (dynamically swapped per level)
+    // Load optional Thai TTF font (place font_th.ttf in SD:/wiiu/apps/Platypus2/)
+    ThaiFont th_font;
+    const char* font_candidates[] = {
+        "font_th.ttf",
+        "data/font/font_th.ttf",
+        "data/font/thai.ttf",
+        "thai.ttf"
+    };
+    for (const char* fc : font_candidates) {
+        std::string fp = asset_path(fc);
+        if (file_exists(fp)) {
+            th_font.load(fp);
+            if (th_font.loaded()) break;
+        }
+    }
+
     SDL_Texture* tex_layer_far  = load_sprite(ren, "data/layers/dune1-3.bmp", true);
     SDL_Texture* tex_layer_mid  = load_sprite(ren, "data/layers/dune1-1.bmp", true);
     SDL_Texture* tex_layer_near = load_sprite(ren, "data/layers/dune1-2.bmp", true);
@@ -332,11 +349,8 @@ int main(int argc, char* argv[]) {
     SDL_Texture* tex_heart = load_sprite(ren, "data/interface/heart.png", false);
     SDL_Texture* tex_crate = load_sprite(ren, "data/gfx/crate.bmp", true);
 
-    SDL_Texture* tex_player[3] = {
-        load_sprite(ren, "data/gfx/player1.bmp", true),
-        load_sprite(ren, "data/gfx/player2.bmp", true),
-        load_sprite(ren, "data/gfx/player3.bmp", true)
-    };
+    // Locked to player1.bmp (classic orange/yellow clay ship — no more color flashing)
+    SDL_Texture* tex_player       = load_sprite(ren, "data/gfx/player1.bmp", true);
     SDL_Texture* tex_bullet       = load_sprite(ren, "data/gfx/bulletfront.bmp", true);
     SDL_Texture* tex_enemy_bullet = load_sprite(ren, "data/enemies/bullet.bmp", true);
     SDL_Texture* tex_enemy[3] = {
@@ -346,7 +360,6 @@ int main(int argc, char* argv[]) {
     };
     SDL_Texture* tex_boss1 = load_sprite(ren, "data/enemies/boss1-1.bmp", true);
 
-    // Real claymation explosion debris pieces (84x44, magenta color-key)
     SDL_Texture* tex_debris[4] = {
         load_sprite(ren, "data/gfx/debris1-1.png", true),
         load_sprite(ren, "data/gfx/debris2-1.png", true),
@@ -503,7 +516,6 @@ int main(int argc, char* argv[]) {
                 if (sfx_bullet) Mix_PlayChannel(-1, sfx_bullet, 0);
             }
 
-            // Trigger Boss encounter every 2,500 points
             if (!boss.active && score >= next_boss_score) {
                 boss.active = true;
                 boss.x = SCREEN_W + 60.0f;
@@ -514,7 +526,6 @@ int main(int argc, char* argv[]) {
                 boss.hp = boss.max_hp;
             }
 
-            // Wave spawning when boss is not active
             if (!boss.active) {
                 const auto& script = levels[current_level];
                 if (!script.empty()) {
@@ -572,7 +583,6 @@ int main(int argc, char* argv[]) {
                 }
             }
 
-            // Update Boss
             if (boss.active) {
                 boss.phase += dt * 1.8f;
                 if (boss.x > SCREEN_W - 310.0f) {
@@ -609,7 +619,6 @@ int main(int argc, char* argv[]) {
                 }
             }
 
-            // Update bullets
             for (auto& b : bullets) {
                 if (!b.active) continue;
                 b.x += b.vx * dt;
@@ -631,7 +640,6 @@ int main(int argc, char* argv[]) {
                 }
             }
 
-            // Update enemies
             for (auto& en : enemies) {
                 if (!en.active) continue;
                 en.phase += dt * 3.0f;
@@ -683,7 +691,6 @@ int main(int argc, char* argv[]) {
                 }
             }
 
-            // Update power-ups
             for (auto& pu : powerups) {
                 if (!pu.active) continue;
                 pu.x += pu.vx * dt;
@@ -699,12 +706,11 @@ int main(int argc, char* argv[]) {
                 }
             }
 
-            // Update clay debris physics
             for (auto& d : debris) {
                 if (!d.active) continue;
                 d.x += d.vx * dt;
                 d.y += d.vy * dt;
-                d.vy += 420.0f * dt; // gravity
+                d.vy += 420.0f * dt;
                 d.angle += d.spin * dt;
                 d.life -= dt;
                 if (d.life <= 0.0f) d.active = false;
@@ -713,8 +719,9 @@ int main(int argc, char* argv[]) {
 
         draw_sky_and_sea(ren, current_level);
         draw_scrolling_layer(ren, tex_layer_far,  bg_scroll * 0.25f, SCREEN_H - 460, 320);
-        draw_scrolling_layer(ren, tex_layer_mid,  bg_scroll * 0.65f, SCREEN_H - 300, 210);
-        draw_scrolling_layer(ren, tex_layer_near, bg_scroll * 1.15f, SCREEN_H - 130, 120);
+        draw_scrolling_layer(ren, tex_layer_mid,  bg_scroll * 0.65f, SCREEN_H - 300, 220);
+        // Anchored flush to the bottom edge so no water strip leaks underneath
+        draw_scrolling_layer(ren, tex_layer_near, bg_scroll * 1.15f, SCREEN_H - 120, 128);
 
         if (state == GameState::TITLE) {
             if (tex_logo) {
@@ -724,18 +731,24 @@ int main(int argc, char* argv[]) {
                 draw_text_centered(ren, "PLATYPUS 2 WII U", SCREEN_W, 200, 7, 255, 210, 60);
             }
             if ((SDL_GetTicks() / 500) % 2 == 0) {
-                draw_text_centered(ren, "PRESS A OR + TO START", SCREEN_W, 450, 4, 255, 255, 255);
+                if (th_font.loaded()) {
+                    th_font.draw(ren, th_font.med, Lang::PRESS_START.th, 0, 445, {255,255,255,255}, true, SCREEN_W);
+                } else {
+                    draw_text_centered(ren, Lang::PRESS_START.en, SCREEN_W, 450, 4, 255, 255, 255);
+                }
             }
-            draw_text_centered(ren, "V0.5 ASSETS:" + std::to_string(g_loaded_assets), SCREEN_W, 635, 3, 180, 255, 140);
+            if (th_font.loaded()) {
+                th_font.draw(ren, th_font.sm, Lang::FONT_OK.th, 0, 640, {180,255,140,255}, true, SCREEN_W);
+            } else {
+                draw_text_centered(ren, Lang::FONT_MISS.en, SCREEN_W, 645, 2, 230, 245, 190);
+            }
         } else {
-            // Player
+            // Player ship (locked to player1.bmp, single banking frame 60x49)
             bool visible = (invuln_timer <= 0.0f) || ((static_cast<int>(invuln_timer * 10) % 2) == 0);
             if (visible && state == GameState::PLAYING) {
-                int pframe = static_cast<int>(anim_timer) % 3;
-                SDL_Texture* pt = tex_player[pframe] ? tex_player[pframe] : tex_player[0];
                 SDL_Rect src{player_tilt * 60, 0, 60, 49};
                 SDL_Rect dst{static_cast<int>(px), static_cast<int>(py), 102, 83};
-                if (pt) SDL_RenderCopy(ren, pt, &src, &dst);
+                if (tex_player) SDL_RenderCopy(ren, tex_player, &src, &dst);
                 else {
                     SDL_SetRenderDrawColor(ren, 90, 220, 255, 255);
                     SDL_RenderFillRect(ren, &dst);
@@ -800,7 +813,7 @@ int main(int argc, char* argv[]) {
                 }
             }
 
-            // Boss + HP bar
+            // Boss + HP bar + label
             if (boss.active) {
                 SDL_Rect dst{static_cast<int>(boss.x), static_cast<int>(boss.y), 259, 277};
                 if (tex_boss1) SDL_RenderCopy(ren, tex_boss1, nullptr, &dst);
@@ -811,14 +824,19 @@ int main(int argc, char* argv[]) {
                 int bar_w = 420;
                 int fill_w = static_cast<int>(static_cast<float>(boss.hp) / static_cast<float>(boss.max_hp) * bar_w);
                 SDL_SetRenderDrawColor(ren, 40, 20, 20, 200);
-                SDL_Rect bg_bar{SCREEN_W / 2 - bar_w / 2, 74, bar_w, 16};
+                SDL_Rect bg_bar{SCREEN_W / 2 - bar_w / 2, 82, bar_w, 16};
                 SDL_RenderFillRect(ren, &bg_bar);
                 SDL_SetRenderDrawColor(ren, 255, 70, 70, 255);
-                SDL_Rect fg_bar{SCREEN_W / 2 - bar_w / 2, 74, fill_w, 16};
+                SDL_Rect fg_bar{SCREEN_W / 2 - bar_w / 2, 82, fill_w, 16};
                 SDL_RenderFillRect(ren, &fg_bar);
+                if (th_font.loaded()) {
+                    th_font.draw(ren, th_font.sm, Lang::BOSS.th, 0, 56, {255,110,110,255}, true, SCREEN_W);
+                } else {
+                    draw_text_centered(ren, Lang::BOSS.en, SCREEN_W, 60, 2, 255, 110, 110);
+                }
             }
 
-            // Flying clay debris particles
+            // Flying clay debris
             for (const auto& d : debris) {
                 if (!d.active) continue;
                 SDL_Texture* dt_tex = tex_debris[d.tex_idx % 4];
@@ -834,12 +852,22 @@ int main(int argc, char* argv[]) {
                 }
             }
 
-            // HUD (PC-style padded score at top-left, timer top-center, hearts bottom-left)
-            draw_text(ren, format_score_padded(score), 36, 22, 4, 255, 195, 50);
-            draw_text_centered(ren, format_timer(level_elapsed), SCREEN_W, 24, 4, 255, 255, 255);
-            draw_text(ren, "LV:" + std::to_string(current_level + 1), SCREEN_W - 140, 24, 4, 255, 255, 255);
-            if (weapon_mode == 1) draw_text(ren, "RAPID", 280, 28, 3, 90, 240, 255);
-            else if (weapon_mode == 2) draw_text(ren, "3-WAY", 280, 28, 3, 255, 180, 60);
+            // HUD (Thai TTF when font_th.ttf is present, English fallback otherwise)
+            if (th_font.loaded()) {
+                th_font.draw(ren, th_font.med, std::string(Lang::SCORE.th) + " " + format_score_padded(score),
+                             36, 18, {255, 210, 60, 255});
+                th_font.draw(ren, format_timer(level_elapsed), 0, 18, {255, 255, 255, 255}, true, SCREEN_W);
+                th_font.draw(ren, std::string(Lang::LEVEL.th) + " " + std::to_string(current_level + 1),
+                             SCREEN_W - 140, 18, {255, 255, 255, 255});
+                if (weapon_mode == 1) th_font.draw(ren, Lang::RAPID.th, 360, 20, {90, 240, 255, 255});
+                else if (weapon_mode == 2) th_font.draw(ren, Lang::THREE_WAY.th, 360, 20, {255, 180, 60, 255});
+            } else {
+                draw_text(ren, format_score_padded(score), 36, 22, 4, 255, 195, 50);
+                draw_text_centered(ren, format_timer(level_elapsed), SCREEN_W, 24, 4, 255, 255, 255);
+                draw_text(ren, "LV:" + std::to_string(current_level + 1), SCREEN_W - 140, 24, 4, 255, 255, 255);
+                if (weapon_mode == 1) draw_text(ren, Lang::RAPID.en, 280, 28, 3, 90, 240, 255);
+                else if (weapon_mode == 2) draw_text(ren, Lang::THREE_WAY.en, 280, 28, 3, 255, 180, 60);
+            }
 
             for (int i = 0; i < lives; ++i) {
                 SDL_Rect hr{36 + i * 48, SCREEN_H - 64, 38, 38};
@@ -851,10 +879,19 @@ int main(int argc, char* argv[]) {
             }
 
             if (state == GameState::GAME_OVER) {
-                draw_text_centered(ren, "GAME OVER", SCREEN_W, SCREEN_H / 2 - 60, 7, 255, 70, 70);
-                draw_text_centered(ren, format_score_padded(score), SCREEN_W, SCREEN_H / 2 + 20, 4, 255, 230, 90);
-                if ((SDL_GetTicks() / 500) % 2 == 0) {
-                    draw_text_centered(ren, "PRESS A OR + TO RETRY", SCREEN_W, SCREEN_H / 2 + 90, 3, 255, 255, 255);
+                if (th_font.loaded()) {
+                    th_font.draw(ren, th_font.big, Lang::GAME_OVER.th, 0, SCREEN_H / 2 - 70, {255,70,70,255}, true, SCREEN_W);
+                    th_font.draw(ren, std::string(Lang::SCORE.th) + " " + format_score_padded(score),
+                                 0, SCREEN_H / 2 + 12, {255,230,90,255}, true, SCREEN_W);
+                    if ((SDL_GetTicks() / 500) % 2 == 0) {
+                        th_font.draw(ren, Lang::RETRY.th, 0, SCREEN_H / 2 + 80, {255,255,255,255}, true, SCREEN_W);
+                    }
+                } else {
+                    draw_text_centered(ren, Lang::GAME_OVER.en, SCREEN_W, SCREEN_H / 2 - 60, 7, 255, 70, 70);
+                    draw_text_centered(ren, format_score_padded(score), SCREEN_W, SCREEN_H / 2 + 20, 4, 255, 230, 90);
+                    if ((SDL_GetTicks() / 500) % 2 == 0) {
+                        draw_text_centered(ren, Lang::RETRY.en, SCREEN_W, SCREEN_H / 2 + 90, 3, 255, 255, 255);
+                    }
                 }
             }
         }
@@ -862,6 +899,7 @@ int main(int argc, char* argv[]) {
         SDL_RenderPresent(ren);
     }
 
+    th_font.close();
     if (bgm_title) Mix_FreeMusic(bgm_title);
     for (int i = 0; i < 5; ++i) if (bgm_levels[i]) Mix_FreeMusic(bgm_levels[i]);
     if (sfx_bullet) Mix_FreeChunk(sfx_bullet);
@@ -877,7 +915,7 @@ int main(int argc, char* argv[]) {
     if (tex_logo)       SDL_DestroyTexture(tex_logo);
     if (tex_heart)      SDL_DestroyTexture(tex_heart);
     if (tex_crate)      SDL_DestroyTexture(tex_crate);
-    for (int i = 0; i < 3; ++i) if (tex_player[i]) SDL_DestroyTexture(tex_player[i]);
+    if (tex_player)     SDL_DestroyTexture(tex_player);
     if (tex_bullet)       SDL_DestroyTexture(tex_bullet);
     if (tex_enemy_bullet) SDL_DestroyTexture(tex_enemy_bullet);
     for (int i = 0; i < 3; ++i) if (tex_enemy[i]) SDL_DestroyTexture(tex_enemy[i]);
@@ -887,6 +925,7 @@ int main(int argc, char* argv[]) {
     SDL_DestroyRenderer(ren);
     SDL_DestroyWindow(win);
     Mix_CloseAudio();
+    TTF_Quit();
     IMG_Quit();
     SDL_Quit();
 

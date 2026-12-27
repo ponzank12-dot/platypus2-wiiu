@@ -13,7 +13,7 @@ INCLUDE  := -I$(CURDIR)/src -I$(DEVKITPRO)/portlibs/wiiu/include -I$(DEVKITPRO)/
 LIBPATHS := -L$(DEVKITPRO)/portlibs/wiiu/lib -L$(DEVKITPRO)/portlibs/ppc/lib -L$(WUT_ROOT)/lib
 CXXFLAGS := -g -O2 -Wall -Wno-unused-variable -ffunction-sections $(ARCH) $(MACHDEP) -D__WIIU__ -D__WUT__ -std=c++17 -fno-rtti -fno-exceptions $(INCLUDE)
 LDFLAGS  := -specs=$(WUT_ROOT)/share/wut.specs -g $(ARCH) -Wl,--gc-sections -Wl,--defsym=sigaction=0
-LIBS     := $(shell $(DEVKITPRO)/portlibs/wiiu/bin/powerpc-eabi-pkg-config --libs SDL2_mixer SDL2_image sdl2) -lwut -lm
+LIBS     := $(shell $(DEVKITPRO)/portlibs/wiiu/bin/powerpc-eabi-pkg-config --libs SDL2_mixer SDL2_image SDL2_ttf sdl2) -lwut -lm
 
 CXX      := $(DEVKITPRO)/devkitPPC/bin/powerpc-eabi-g++
 ELF2RPL  := $(DEVKITPRO)/tools/bin/elf2rpl
@@ -21,7 +21,7 @@ WUHBTOOL := $(DEVKITPRO)/tools/bin/wuhbtool
 
 all: $(TARGET).wuhb
 
-build/main.o: src/main.cpp src/level_loader.hpp src/font5x7.hpp
+build/main.o: src/main.cpp src/level_loader.hpp src/font5x7.hpp src/lang_th.hpp
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) -c src/main.cpp -o build/main.o
 
