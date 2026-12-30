@@ -10,8 +10,6 @@ jobs:
       image: devkitpro/devkitppc:latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install Wii U SDL2 libs
-        run: dkp-pacman -Syu --noconfirm wiiu-sdl2 wiiu-sdl2_image wiiu-sdl2_mixer
       - name: Compile .wuhb
         run: make -f Makefile.wiiu
       - uses: actions/upload-artifact@v4
