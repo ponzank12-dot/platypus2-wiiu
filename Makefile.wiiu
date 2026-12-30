@@ -11,7 +11,7 @@ PORTLIBS := $(DEVKITPRO)/portlibs/wiiu
 INCLUDES := -Isrc -I$(WUT_ROOT)/include -I$(PORTLIBS)/include -I$(PORTLIBS)/include/SDL2 -I$(DEVKITPRO)/portlibs/ppc/include
 CFLAGS   := -O2 -Wall -ffunction-sections -fdata-sections -D__WIIU__ $(MACHDEP) $(INCLUDES)
 CXXFLAGS := $(CFLAGS) -std=gnu++17
-LDFLAGS  := $(MACHDEP) -L$(WUT_ROOT)/lib -L$(PORTLIBS)/lib -L$(DEVKITPRO)/portlibs/ppc/lib -Wl,-Map,$(BUILD)/$(TARGET).map
+LDFLAGS  := $(MACHDEP) -specs=$(WUT_ROOT)/share/wut.specs -L$(WUT_ROOT)/lib -L$(PORTLIBS)/lib -L$(DEVKITPRO)/portlibs/ppc/lib -Wl,-Map,$(BUILD)/$(TARGET).map
 
 PKG_LIBS := $(shell $(PORTLIBS)/bin/powerpc-eabi-pkg-config --libs SDL2_mixer SDL2_image sdl2 2>/dev/null)
 ifeq ($(strip $(PKG_LIBS)),)
@@ -21,7 +21,7 @@ LIBS := $(PKG_LIBS) -lwut -lm
 endif
 
 CPPFILES := $(wildcard src/*.cpp)
-OFILES   := $(patsubst src/%.cpp,$(BUILD)/%.o,$(CPPFILES))
+OFILES   := $(patsubst src/%.cpp,$(BUILD)/%.o,$(CPPFILES)) $(BUILD)/wiiu_stub.o
 
 .PHONY: all clean
 
@@ -29,6 +29,12 @@ all: $(TARGET).wuhb
 
 $(BUILD):
 	@mkdir -p $(BUILD)
+
+$(BUILD)/wiiu_stub.c: | $(BUILD)
+	@echo 'int sigaction(int s, const void *a, void *o) { (void)s; (void)a; (void)o; return -1; }' > $@
+
+$(BUILD)/wiiu_stub.o: $(BUILD)/wiiu_stub.c | $(BUILD)
+	$(CC) $(CFLAGS) -c $< -o $@
 
 $(BUILD)/%.o: src/%.cpp | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
