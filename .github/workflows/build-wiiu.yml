@@ -1,27 +1,20 @@
 name: Build Platypus 2 Wii U (.wuhb)
-
 on:
   push:
-    branches: [ main, master ]
   workflow_dispatch:
 
 jobs:
-  build-wiiu:
+  build:
     runs-on: ubuntu-latest
     container:
       image: devkitpro/devkitppc:latest
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Build Platypus2.wuhb
-        run: |
-          sed -i 's/\r$//' Makefile
-          make
-
-      - name: Upload Platypus2.wuhb artifact
-        uses: actions/upload-artifact@v4
+      - uses: actions/checkout@v4
+      - name: Install Wii U SDL2 libs
+        run: dkp-pacman -Syu --noconfirm wiiu-sdl2 wiiu-sdl2_image wiiu-sdl2_mixer
+      - name: Compile .wuhb
+        run: make -f Makefile.wiiu
+      - uses: actions/upload-artifact@v4
         with:
-          name: Platypus2-WiiU
-          path: Platypus2.wuhb
+          name: Platypus2_WiiU
+          path: Platypus2_WiiU.wuhb
