@@ -1,6 +1,4 @@
 # Wii U homebrew build using devkitPPC + wut + wiiu-sdl2
-# Install via devkitPro pacman:
-#   dkp-pacman -S wiiu-dev wiiu-sdl2 wiiu-sdl2_image wiiu-sdl2_mixer
 ifeq ($(strip $(DEVKITPRO)),)
 $(error "Please set DEVKITPRO in your environment.")
 endif
@@ -8,18 +6,28 @@ endif
 TARGET   := Platypus2_WiiU
 SOURCES  := src
 INCLUDES := src
+BUILD    := build
+DEPSDIR  := $(CURDIR)/$(BUILD)
 
 include $(DEVKITPRO)/wut/share/wut_rules
 
-CFLAGS   := -O2 -Wall -ffunction-sections -fdata-sections -D__WIIU__ $(MACHDEP)
+PORTLIBS := $(DEVKITPRO)/portlibs/wiiu
+CFLAGS   := -O2 -Wall -ffunction-sections -fdata-sections -D__WIIU__ $(MACHDEP) \
+            -I$(INCLUDES) -I$(PORTLIBS)/include -I$(WUT_ROOT)/include
 CXXFLAGS := $(CFLAGS) -std=gnu++17
-LDFLAGS  := $(MACHDEP) -Wl,-Map,$(TARGET).map
+LDFLAGS  := $(MACHDEP) -L$(PORTLIBS)/lib -L$(WUT_ROOT)/lib -Wl,-Map,$(TARGET).map
 LIBS     := -lSDL2_mixer -lSDL2_image -lSDL2 -lvorbisfile -lvorbis -logg -lpng -ljpeg -lz -lwut -lm
 
 CPPFILES := $(foreach dir,$(SOURCES),$(wildcard $(dir)/*.cpp))
-OFILES   := $(CPPFILES:.cpp=.o)
+OFILES   := $(patsubst $(SOURCES)/%.cpp,$(BUILD)/%.o,$(CPPFILES))
+
+.PHONY: all clean
 
 all: $(TARGET).wuhb
+
+$(BUILD)/%.o: $(SOURCES)/%.cpp
+	@mkdir -p $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(TARGET).elf: $(OFILES)
 	$(CXX) $(LDFLAGS) $(OFILES) $(LIBS) -o $@
@@ -31,4 +39,4 @@ $(TARGET).wuhb: $(TARGET).rpx
 	wuhbtool $< $@ --name="Platypus 2 (Port)" --short-name="Platypus 2" --author="Community"
 
 clean:
-	rm -f $(OFILES) $(TARGET).elf $(TARGET).rpx $(TARGET).wuhb $(TARGET).map
+	rm -rf $(BUILD) $(TARGET).elf $(TARGET).rpx $(TARGET).wuhb $(TARGET).map
