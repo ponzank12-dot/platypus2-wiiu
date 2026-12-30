@@ -17,9 +17,13 @@ CFLAGS   := -O2 -Wall -ffunction-sections -fdata-sections -D__WIIU__ $(MACHDEP) 
             -I$(INCLUDES) -I$(PORTLIBS)/include -I$(PPC_LIBS)/include -I$(WUT_ROOT)/include
 CXXFLAGS := $(CFLAGS) -std=gnu++17
 LDFLAGS  := $(MACHDEP) -L$(PORTLIBS)/lib -L$(PPC_LIBS)/lib -L$(WUT_ROOT)/lib -Wl,-Map,$(TARGET).map
-
-PKG_LIBS := $(shell PKG_CONFIG_PATH=$(PORTLIBS)/lib/pkgconfig:$(PPC_LIBS)/lib/pkgconfig powerpc-eabi-pkg-config --static --libs SDL2_mixer SDL2_image sdl2)
-LIBS     := -Wl,--start-group $(PKG_LIBS) -lmpg123 -lwebp -lvorbisfile -lvorbis -logg -lpng -ljpeg -lz -lwut -lm -Wl,--end-group
+LIBS     := -Wl,--start-group \
+            -lSDL2_mixer -lSDL2_image -lSDL2 \
+            -lmpg123 -lwebp \
+            -lvorbisfile -lvorbis -logg \
+            -lpng -ljpeg -lz \
+            -lwut -lm \
+            -Wl,--end-group
 
 CPPFILES := $(foreach dir,$(SOURCES),$(wildcard $(dir)/*.cpp))
 OFILES   := $(patsubst $(SOURCES)/%.cpp,$(BUILD)/%.o,$(CPPFILES))
