@@ -12,7 +12,13 @@ INCLUDES := -Isrc -I$(WUT_ROOT)/include -I$(PORTLIBS)/include -I$(PORTLIBS)/incl
 CFLAGS   := -O2 -Wall -ffunction-sections -fdata-sections -D__WIIU__ $(MACHDEP) $(INCLUDES)
 CXXFLAGS := $(CFLAGS) -std=gnu++17
 LDFLAGS  := $(MACHDEP) -L$(WUT_ROOT)/lib -L$(PORTLIBS)/lib -L$(DEVKITPRO)/portlibs/ppc/lib -Wl,-Map,$(BUILD)/$(TARGET).map
-LIBS     := -lSDL2_mixer -lSDL2_image -lSDL2 -lvorbisfile -lvorbis -logg -lpng -ljpeg -lz -lwut -lm
+
+PKG_LIBS := $(shell $(PORTLIBS)/bin/powerpc-eabi-pkg-config --libs SDL2_mixer SDL2_image sdl2 2>/dev/null)
+ifeq ($(strip $(PKG_LIBS)),)
+LIBS := -lSDL2_mixer -lSDL2_image -lSDL2 -lmpg123 -lvorbisfile -lvorbis -logg -lopusfile -lopus -lmodplug -lflac -lwebp -lsharpyuv -lpng -ljpeg -lz -lwut -lm
+else
+LIBS := $(PKG_LIBS) -lwut -lm
+endif
 
 CPPFILES := $(wildcard src/*.cpp)
 OFILES   := $(patsubst src/%.cpp,$(BUILD)/%.o,$(CPPFILES))
