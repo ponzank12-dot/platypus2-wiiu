@@ -19,14 +19,14 @@ CXXFLAGS := $(CFLAGS) -std=gnu++17
 LDFLAGS  := $(MACHDEP) -L$(PORTLIBS)/lib -L$(PPC_LIBS)/lib -L$(WUT_ROOT)/lib -Wl,-Map,$(TARGET).map
 LIBS     := -Wl,--start-group \
             -lSDL2_mixer -lSDL2_image -lSDL2 \
-            -lmpg123 -lwebp \
+            -lmodplug -lmpg123 -lwebp \
             -lvorbisfile -lvorbis -logg \
             -lpng -ljpeg -lz \
             -lwut -lm \
             -Wl,--end-group
 
 CPPFILES := $(foreach dir,$(SOURCES),$(wildcard $(dir)/*.cpp))
-OFILES   := $(patsubst $(SOURCES)/%.cpp,$(BUILD)/%.o,$(CPPFILES))
+OFILES   := $(patsubst $(SOURCES)/%.cpp,$(BUILD)/%.o,$(CPPFILES)) $(BUILD)/sig_stub.o
 
 .PHONY: all clean
 
@@ -35,6 +35,11 @@ all: $(TARGET).wuhb
 $(BUILD)/%.o: $(SOURCES)/%.cpp
 	@mkdir -p $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/sig_stub.o:
+	@mkdir -p $(BUILD)
+	@echo 'int sigaction(int s, const void* a, void* b) { (void)s; (void)a; (void)b; return 0; }' > $(BUILD)/sig_stub.c
+	$(CC) $(MACHDEP) -O2 -c $(BUILD)/sig_stub.c -o $@
 
 $(TARGET).elf: $(OFILES)
 	$(CXX) $(LDFLAGS) $(OFILES) $(LIBS) -o $@
