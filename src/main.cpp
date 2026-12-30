@@ -1,4 +1,4 @@
-// Platypus 2 - Native Clean-Room Engine v0.4 (PC + Wii U SDL2)
+// Platypus 2 - Native Clean-Room Engine v0.5 (PC + Wii U SDL2)
 // Real assets: multi-path auto-detect, BMP auto-colorkey (handles 248,248,248 & 0,0,0),
 // animated sprite sheets, hit-flash, varied enemy flight patterns, additive explosions,
 // parallax layers with planet wrap, level1..5.dat timeline runner, OGG/WAV SFX fallback,
@@ -22,7 +22,7 @@
 static constexpr int LOGIC_W = 640;
 static constexpr int LOGIC_H = 480;
 
-enum class GameState { Title, Playing, GameOver };
+enum class GameState { Title, Playing, Paused, GameOver };
 
 static bool file_exists(const std::string& path) {
     std::ifstream ifs(path, std::ios::binary);
@@ -86,6 +86,11 @@ struct Explosion {
     int frame; // 0..11
     int tick;
     bool big;
+    bool active;
+};
+
+struct PowerUp {
+    float x, y, vx, phase;
     bool active;
 };
 
@@ -246,7 +251,9 @@ struct App {
     float ship_vy = 0.0f;
     int ship_anim_tick = 0;
     int lives = 3;
+    int weapon_level = 1; // 1: single, 2: twin, 3: 3-way spread
     int invuln_ticks = 0;
+    int shake_ticks = 0;
     int fire_cd = 0;
     int score = 0;
     float bg_scroll = 0.0f;
@@ -255,6 +262,7 @@ struct App {
     std::vector<Bullet> bullets;
     std::vector<Enemy> enemies;
     std::vector<Explosion> exps;
+    std::vector<PowerUp> powerups;
 
     void play_music(const std::string& rel) {
         if (bgm) { Mix_FreeMusic(bgm); bgm = nullptr; }
@@ -282,6 +290,7 @@ struct App {
         bullets.clear();
         enemies.clear();
         exps.clear();
+        powerups.clear();
         ship_x = 96.0f;
         ship_y = LOGIC_H * 0.5f;
         invuln_ticks = 90;
@@ -395,7 +404,7 @@ int main(int, char**) {
     Mix_AllocateChannels(16);
 
     App app;
-    app.win = SDL_CreateWindow("Platypus 2 (Wii U Port v0.4)",
+    app.win = SDL_CreateWindow("Platypus 2 (Wii U Port v0.5)",
                                SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                                1280, 720, SDL_WINDOW_SHOWN);
     app.ren = SDL_CreateRenderer(app.win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
@@ -409,6 +418,7 @@ int main(int, char**) {
 
     bool running = true;
     bool prev_start = false;
+    bool prev_pause = false;
     bool prev_l = false;
     bool prev_r = false;
 
@@ -419,6 +429,15 @@ int main(int, char**) {
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
             if (ev.type == SDL_QUIT) running = false;
+            if (ev.type == SDL_CONTROLLERDEVICEADDED && !app.pad && SDL_IsGameController(ev.cdevice.which)) {
+                app.pad = SDL_GameControllerOpen(ev.cdevice.which);
+            }
+            if (ev.type == SDL_CONTROLLERDEVICEREMOVED && app.pad) {
+                if (ev.cdevice.which == SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(app.pad))) {
+                    SDL_GameControllerClose(app.pad);
+                    app.pad = nullptr;
+                }
+            }
             if (ev.type == SDL_KEYDOWN) {
                 if (ev.key.keysym.sym == SDLK_ESCAPE) running = false;
                 if (ev.key.keysym.sym >= SDLK_1 && ev.key.keysym.sym <= SDLK_5) {
@@ -432,7 +451,8 @@ int main(int, char**) {
         const Uint8* ks = SDL_GetKeyboardState(nullptr);
         float dx = 0.0f, dy = 0.0f;
         bool fire = ks[SDL_SCANCODE_SPACE] || ks[SDL_SCANCODE_Z];
-        bool start_btn = ks[SDL_SCANCODE_RETURN] || fire;
+        bool start_btn = ks[SDL_SCANCODE_RETURN] || ks[SDL_SCANCODE_P] || fire;
+        bool pause_btn = ks[SDL_SCANCODE_P] || ks[SDL_SCANCODE_RETURN];
 
         if (ks[SDL_SCANCODE_LEFT] || ks[SDL_SCANCODE_A]) dx -= 1.0f;
         if (ks[SDL_SCANCODE_RIGHT] || ks[SDL_SCANCODE_D]) dx += 1.0f;
@@ -450,7 +470,10 @@ int main(int, char**) {
             if (std::abs(ay) > 8000) dy += float(ay) / 32768.0f;
             if (SDL_GameControllerGetButton(app.pad, SDL_CONTROLLER_BUTTON_A) ||
                 SDL_GameControllerGetButton(app.pad, SDL_CONTROLLER_BUTTON_B)) fire = true;
-            if (SDL_GameControllerGetButton(app.pad, SDL_CONTROLLER_BUTTON_START)) start_btn = true;
+            if (SDL_GameControllerGetButton(app.pad, SDL_CONTROLLER_BUTTON_START)) {
+                start_btn = true;
+                pause_btn = true;
+            }
         }
 
         bool l_btn = app.pad && SDL_GameControllerGetButton(app.pad, SDL_CONTROLLER_BUTTON_LEFTSHOULDER);
@@ -467,19 +490,31 @@ int main(int, char**) {
 
         bool start_pressed = start_btn && !prev_start;
         prev_start = start_btn;
+        bool pause_pressed = pause_btn && !prev_pause;
+        prev_pause = pause_btn;
 
-        app.bg_scroll = std::fmod(app.bg_scroll + 1.5f, float(LOGIC_W));
-        app.planet_x -= 0.22f;
-        if (app.planet_x < -140.0f) app.planet_x = LOGIC_W + 160.0f;
-        ++app.ship_anim_tick;
+        if (app.state != GameState::Paused) {
+            app.bg_scroll = std::fmod(app.bg_scroll + 1.5f, float(LOGIC_W));
+            app.planet_x -= 0.22f;
+            if (app.planet_x < -140.0f) app.planet_x = LOGIC_W + 160.0f;
+            ++app.ship_anim_tick;
+        }
 
         if (app.state == GameState::Title || app.state == GameState::GameOver) {
             if (start_pressed) {
                 app.score = 0;
                 app.lives = 3;
+                app.weapon_level = 1;
                 app.start_level(1);
             }
+        } else if (app.state == GameState::Paused) {
+            if (pause_pressed) app.state = GameState::Playing;
         } else {
+            if (pause_pressed) {
+                app.state = GameState::Paused;
+            }
+            if (app.shake_ticks > 0) --app.shake_ticks;
+            if (app.state == GameState::Playing) {
             // Player movement
             dx = std::clamp(dx, -1.0f, 1.0f);
             dy = std::clamp(dy, -1.0f, 1.0f);
@@ -490,7 +525,16 @@ int main(int, char**) {
 
             if (app.fire_cd > 0) --app.fire_cd;
             if (fire && app.fire_cd == 0) {
-                app.bullets.push_back({app.ship_x + 24.0f, app.ship_y, 11.0f, 0.0f, true, true});
+                if (app.weapon_level == 1) {
+                    app.bullets.push_back({app.ship_x + 24.0f, app.ship_y, 11.0f, 0.0f, true, true});
+                } else if (app.weapon_level == 2) {
+                    app.bullets.push_back({app.ship_x + 24.0f, app.ship_y - 8.0f, 11.5f, 0.0f, true, true});
+                    app.bullets.push_back({app.ship_x + 24.0f, app.ship_y + 8.0f, 11.5f, 0.0f, true, true});
+                } else {
+                    app.bullets.push_back({app.ship_x + 24.0f, app.ship_y, 12.0f, 0.0f, true, true});
+                    app.bullets.push_back({app.ship_x + 20.0f, app.ship_y - 8.0f, 11.0f, -2.2f, true, true});
+                    app.bullets.push_back({app.ship_x + 20.0f, app.ship_y + 8.0f, 11.0f, 2.2f, true, true});
+                }
                 app.fire_cd = 7;
                 if (app.sfx_bullet) Mix_PlayChannel(-1, app.sfx_bullet, 0);
             }
@@ -507,6 +551,8 @@ int main(int, char**) {
                         app.exps.push_back({app.ship_x, app.ship_y, 0, 0, true, true});
                         if (app.sfx_exp[0]) Mix_PlayChannel(-1, app.sfx_exp[0], 0);
                         app.invuln_ticks = 90;
+                        app.shake_ticks = 14;
+                        app.weapon_level = std::max(1, app.weapon_level - 1);
                         if (--app.lives <= 0) {
                             app.state = GameState::GameOver;
                             app.play_music("music/highscore.ogg");
@@ -550,6 +596,8 @@ int main(int, char**) {
                     app.exps.push_back({app.ship_x, app.ship_y, 0, 0, true, true});
                     if (app.sfx_exp[0]) Mix_PlayChannel(-1, app.sfx_exp[0], 0);
                     app.invuln_ticks = 90;
+                    app.shake_ticks = 14;
+                    app.weapon_level = std::max(1, app.weapon_level - 1);
                     if (--app.lives <= 0) {
                         app.state = GameState::GameOver;
                         app.play_music("music/highscore.ogg");
@@ -567,6 +615,10 @@ int main(int, char**) {
                             e.active = false;
                             app.score += (e.pattern == 2) ? 200 : 100;
                             app.exps.push_back({e.x, e.y, 0, 0, e.pattern == 2, true});
+                            if (e.pattern == 2) {
+                                app.shake_ticks = 6;
+                                app.powerups.push_back({e.x, e.y, -1.8f, 0.0f, true});
+                            }
                             Mix_Chunk* sx = app.sfx_exp[(app.score / 100) % 4];
                             if (sx) Mix_PlayChannel(-1, sx, 0);
                         }
@@ -582,9 +634,24 @@ int main(int, char**) {
                 }
             }
 
+            // Update power-ups
+            for (auto& p : app.powerups) {
+                p.x += p.vx;
+                p.phase += 0.08f;
+                p.y += std::sin(p.phase) * 0.8f;
+                if (p.x < -30) p.active = false;
+                if (p.active && std::fabs(p.x - app.ship_x) < 24.0f && std::fabs(p.y - app.ship_y) < 22.0f) {
+                    p.active = false;
+                    app.weapon_level = std::min(3, app.weapon_level + 1);
+                    app.score += 150;
+                }
+            }
+
             app.bullets.erase(std::remove_if(app.bullets.begin(), app.bullets.end(), [](const Bullet& x){ return !x.active; }), app.bullets.end());
             app.enemies.erase(std::remove_if(app.enemies.begin(), app.enemies.end(), [](const Enemy& x){ return !x.active; }), app.enemies.end());
             app.exps.erase(std::remove_if(app.exps.begin(), app.exps.end(), [](const Explosion& x){ return !x.active; }), app.exps.end());
+            app.powerups.erase(std::remove_if(app.powerups.begin(), app.powerups.end(), [](const PowerUp& x){ return !x.active; }), app.powerups.end());
+            }
         }
 
         // ---- Render ----
@@ -697,6 +764,35 @@ int main(int, char**) {
                 }
             }
 
+            // Power-ups (glowing diamond/orb)
+            for (const auto& p : app.powerups) {
+                int ox = (app.shake_ticks > 0) ? ((app.shake_ticks % 2 == 0) ? 3 : -3) : 0;
+                SDL_SetRenderDrawColor(app.ren, 80, 240, 140, 255);
+                SDL_Rect outer{int(p.x - 9) + ox, int(p.y - 9), 18, 18};
+                SDL_RenderFillRect(app.ren, &outer);
+                SDL_SetRenderDrawColor(app.ren, 235, 255, 190, 255);
+                SDL_Rect inner{int(p.x - 4) + ox, int(p.y - 4), 8, 8};
+                SDL_RenderFillRect(app.ren, &inner);
+            }
+
+            // Level progress bar at very top
+            if (!app.level.commands.empty()) {
+                float prog = std::clamp(float(app.cmd_idx) / float(app.level.commands.size()), 0.0f, 1.0f);
+                SDL_SetRenderDrawColor(app.ren, 40, 48, 70, 180);
+                SDL_Rect pbg{0, 0, LOGIC_W, 5};
+                SDL_RenderFillRect(app.ren, &pbg);
+                SDL_SetRenderDrawColor(app.ren, 255, 210, 64, 255);
+                SDL_Rect pfg{0, 0, int(LOGIC_W * prog), 5};
+                SDL_RenderFillRect(app.ren, &pfg);
+            }
+
+            // Weapon tier pips below life icons
+            for (int w = 0; w < app.weapon_level; ++w) {
+                SDL_SetRenderDrawColor(app.ren, 80, 240, 140, 255);
+                SDL_Rect wp{14 + w * 14, 34, 10, 6};
+                SDL_RenderFillRect(app.ren, &wp);
+            }
+
             // HUD: lives + score + level
             for (int i = 0; i < app.lives; ++i) {
                 if (app.life_icon.t) {
@@ -709,6 +805,21 @@ int main(int, char**) {
             }
             draw_number(app.ren, app.score, LOGIC_W - 140, 12, 3);
             draw_number(app.ren, app.current_level, LOGIC_W / 2 - 8, 12, 3);
+        }
+
+        if (app.state == GameState::Paused || app.state == GameState::GameOver) {
+            SDL_SetRenderDrawBlendMode(app.ren, SDL_BLENDMODE_BLEND);
+            SDL_SetRenderDrawColor(app.ren, 10, 14, 24, app.state == GameState::Paused ? 120 : 165);
+            SDL_Rect ov{0, 0, LOGIC_W, LOGIC_H};
+            SDL_RenderFillRect(app.ren, &ov);
+            if (app.state == GameState::GameOver) {
+                draw_number(app.ren, app.score, LOGIC_W / 2 - 42, LOGIC_H / 2 - 20, 5);
+            }
+            if ((SDL_GetTicks() / 450) % 2 == 0) {
+                SDL_SetRenderDrawColor(app.ren, 255, 210, 64, 255);
+                SDL_Rect bar{LOGIC_W / 2 - 75, LOGIC_H / 2 + 40, 150, 12};
+                SDL_RenderFillRect(app.ren, &bar);
+            }
         }
 
         SDL_RenderPresent(app.ren);
