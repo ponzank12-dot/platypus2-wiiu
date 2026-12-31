@@ -13,10 +13,11 @@ include $(DEVKITPRO)/wut/share/wut_rules
 
 PORTLIBS := $(DEVKITPRO)/portlibs/wiiu
 PPC_LIBS := $(DEVKITPRO)/portlibs/ppc
-CFLAGS   += -O2 -Wall -ffunction-sections -fdata-sections -D__WIIU__ $(MACHDEP) \
+CFLAGS   := -O2 -Wall -ffunction-sections -fdata-sections -D__WIIU__ -D__WUT__ $(MACHDEP) \
             -I$(INCLUDES) -I$(PORTLIBS)/include -I$(PPC_LIBS)/include -I$(WUT_ROOT)/include
 CXXFLAGS := $(CFLAGS) -std=gnu++17
-LDFLAGS  += $(MACHDEP) -L$(PORTLIBS)/lib -L$(PPC_LIBS)/lib -L$(WUT_ROOT)/lib -Wl,-Map,$(TARGET).map
+LDFLAGS  := $(MACHDEP) $(RPXSPECS) -L$(PORTLIBS)/lib -L$(PPC_LIBS)/lib -L$(WUT_ROOT)/lib \
+            -Wl,-Map,$(TARGET).map -Wl,--gc-sections
 LIBS     := -Wl,--start-group \
             -lSDL2_mixer -lSDL2_image -lSDL2 \
             -lmodplug -lmpg123 -lwebp \
@@ -42,7 +43,7 @@ $(BUILD)/sig_stub.o:
 	$(CC) $(MACHDEP) -O2 -c $(BUILD)/sig_stub.c -o $@
 
 $(TARGET).elf: $(OFILES)
-	@echo "LDFLAGS=$(LDFLAGS)"
+	@echo "RPXSPECS=$(RPXSPECS)"
 	$(CXX) $(LDFLAGS) $(OFILES) $(LIBS) -o $@
 
 $(TARGET).rpx: $(TARGET).elf
